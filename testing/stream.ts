@@ -10,6 +10,14 @@ export const sourceLines = (lines: readonly string[]): AsyncIterable<string> =>
   Readable.from(lines);
 
 /**
+ * Turn an array of values into an async iterable stream.
+ *
+ * @param items - Values in order.
+ * @returns An async iterable over the supplied values.
+ */
+export const asyncItems = <T>(items: readonly T[]): AsyncIterable<T> => Readable.from(items);
+
+/**
  * Collect an async byte stream into one contiguous buffer.
  *
  * @param chunks - Byte chunks in output order.

@@ -20,8 +20,8 @@
  * production public API.
  */
 
-import { encode } from '#assemble/encode';
-import type { EncodeMetadata } from '#assemble/encode';
+import { encode } from '#encode';
+import type { EncodeMetadata } from '#encode';
 
 /**
  * Iterate the encode generator and concatenate all instruction byte chunks

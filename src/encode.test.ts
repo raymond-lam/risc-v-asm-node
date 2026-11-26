@@ -17,7 +17,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 
-import { encode } from '#assemble/encode';
+import { encode } from '#encode';
 import { collectEncode } from '#testing/encode';
 import { sourceLines } from '#testing/stream';
 

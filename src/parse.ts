@@ -18,6 +18,9 @@
 // Digit runs may contain underscore separators; no whitespace or other text is allowed.
 const INTEGER_LITERAL = /^[+-]?(?:0[xX][0-9a-fA-F_]+|0[bB][01_]+|0[oO][0-7_]+|[0-9][0-9_]*)$/;
 
+// Match a symbol=value definition: a valid symbol name, then '=', then anything.
+const SYMBOL_DEFINITION = /^([A-Za-z_.$][A-Za-z0-9_.$]*)=(.*)$/;
+
 // Match %hi(symbol), %lo(symbol), %pcrel_hi(symbol), %pcrel_lo(symbol) case-insensitively, no whitespace.
 const OPERATOR_PATTERN = new RegExp('^%((?:hi|lo|pcrel_hi|pcrel_lo))\\(([^)]+)\\)$', 'i');
 
@@ -54,25 +57,17 @@ export const parseOperator = (
 };
 
 /**
- * Parse a source line into its mnemonic and operands.
+ * Parse a `symbol=value` definition into its symbol name and raw value text.
  *
- * @param raw - Source line that may include labels or comments.
- * @returns The lowercase mnemonic and trimmed operands, or `null` for a blank line.
+ * @param text - Definition text, for example `maxCount=0x10`.
+ * @returns The symbol name and unparsed value text, or `null` when the text
+ * does not match `symbol=value`. The value text is left for the caller to
+ * interpret so that integer and malformed-definition errors stay distinct.
  */
-export const parseInstruction = (raw: string): { mnemonic: string; operands: string[] } | null => {
-  const text = raw
-    // Strip a # or // comment through the end of the line.
-    .replace(/#.*|\/\/.*/, '')
-    .trim()
-    // Remove leading labels with valid names and whitespace around each colon.
-    .replace(/^(?:[A-Za-z_.$][A-Za-z0-9_.$]*\s*:\s*)+/, '')
-    .trim();
-  if (text.length === 0) return null;
-
-  // Capture the mnemonic as the first non-whitespace token.
-  const writtenMnemonic = /^(\S+)/.exec(text)![1]!;
-  const mnemonic = writtenMnemonic.toLowerCase();
-  const operandsText = text.slice(writtenMnemonic.length).trim();
-  const operands = operandsText.length === 0 ? [] : operandsText.split(',').map((x) => x.trim());
-  return { mnemonic, operands };
+export const parseSymbolDefinition = (
+  text: string
+): { symbol: string; valueText: string } | null => {
+  const match = SYMBOL_DEFINITION.exec(text);
+  if (!match) return null;
+  return { symbol: match[1]!, valueText: match[2]! };
 };

@@ -17,7 +17,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 
-import { missingExtension, parseMarch, validateMarch } from '#assemble/march';
+import { missingExtension, parseMarch, validateMarch } from '#march';
 
 test('parseMarch: rv64imc parses to i,m,c', () => {
   const set = parseMarch('rv64imc');

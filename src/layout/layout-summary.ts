@@ -14,31 +14,22 @@
  * limitations under the License.
  */
 
-// Thin driver over the streaming layout pass.  `buildSymbolTableWithRefs`
+// Thin driver over the streaming layout pass.  `summarizeLayout`
 // consumes `layout()` once and folds the emitted `Placed` records into the
 // symbol-table shape consumed by the ELF writer.  It never recomputes
 // addresses, sizes, relocations, or compressed flags; it only accumulates what
 // layout emits.
 
-// Single-pass label (symbol) table construction for flat RISC-V instruction
-// streams. Labels are case-sensitive; mnemonics are case-insensitive.
+// Labels are case-sensitive; mnemonics are case-insensitive.
 //
 // The returned ReadonlyMap is type-level read-only only; an explicit cast back
 // to Map can still mutate it at runtime.
 
-import layout from '#layout';
-import type { Placed } from '#layout';
+import { SECTION_DEFAULTS, SECTION_NAMES } from '#layout/layout';
+import layout from '#layout/layout';
+import { parseIntegerLiteral, parseSymbolDefinition } from '#parse';
 import type { RelocationSpec } from '#relocations';
-
-// ELF section constants
-const SHT_PROGBITS = 1;
-const SHT_NOBITS = 8;
-const SHF_WRITE = 0x1;
-const SHF_ALLOC = 0x2;
-const SHF_EXECINSTR = 0x4;
-
-// Fixed content section names in ELF output order.
-const SECTION_NAMES = ['.text', '.data', '.rodata', '.bss'] as const;
+import { safeInteger } from '#utils/integer';
 
 /**
  * A reference to a symbol from an instruction line that has not yet been
@@ -49,32 +40,84 @@ export type SymbolReference = Readonly<{
   line: number;
 }>;
 
+/**
+ * One symbol known to the object file: its address, containing section, and
+ * binding.  A `null` section marks an absolute symbol defined through
+ * `--defsym`, which has no containing section.
+ */
+export type SymbolInfo = Readonly<{
+  address: number;
+  section: string | null;
+  global: boolean;
+}>;
+
 export type SectionState = Readonly<{
   name: string;
-  shType: number;
-  flags: number;
   size: number;
   alignment: number;
+  /** Relocations targeting this section; empty when the section has none. */
+  relocations: readonly RelocationSpec[];
 }>;
 
 /**
  * The result of the layout pass: the resolved label map, collected symbol
- * references, compressed flag, and relocation records.  Relocations are
- * derived during layout from the encoder signature.
+ * references, compressed flag, and per-section states.  Relocations are
+ * derived during layout from the encoder signature and carried on each
+ * section's state.
+ *
+ * `symbols` holds labels defined by the source only; `--defsym` definitions
+ * are merged in by the caller.  `globalLabels` is the raw set of `.globl`
+ * declarations, which may name symbols the source never defines.
  */
-export type SymbolTableWithReferences = Readonly<{
-  symbols: ReadonlyMap<string, number>;
+export type LayoutSummary = Readonly<{
+  symbols: ReadonlyMap<string, SymbolInfo>;
   references: readonly SymbolReference[];
   hasCompressed: boolean;
   globalLabels: ReadonlySet<string>;
-  sectionStates: ReadonlyMap<string, SectionState>;
-  sectionRelocations: ReadonlyMap<string, readonly RelocationSpec[]>;
-  /** Map from label name to section name ('.text', '.data', '.rodata'). */
-  labelSections: ReadonlyMap<string, string>;
+  sections: ReadonlyMap<string, SectionState>;
 }>;
 
+/**
+ * Parse `symbol=value` definitions into a resolved symbol map.
+ *
+ * @param definitions - Raw definitions supplied through `defsym`.
+ * @returns A map from symbol names to nonnegative safe integers.
+ * @throws Error if a definition is malformed or its value is invalid.
+ */
+export const definedSymbols = (
+  definitions: readonly string[] | undefined
+): Map<string, SymbolInfo> => {
+  const symbols = new Map<string, SymbolInfo>();
+  for (const definition of definitions ?? []) {
+    const parsed = parseSymbolDefinition(definition);
+    if (parsed === null) throw new Error(`--defsym expects symbol=value, got "${definition}"`);
+    const value = parseIntegerLiteral(parsed.valueText);
+    if (value === null) {
+      throw new Error(`--defsym value for "${parsed.symbol}" must be an integer`);
+    }
+    symbols.set(parsed.symbol, {
+      address: safeInteger(value, `Value of ${parsed.symbol}`),
+      section: null,
+      global: true,
+    });
+  }
+  return symbols;
+};
+
+/**
+ * Reject a start address that is not a nonnegative safe integer.
+ *
+ * @param startAddress - Address assigned to the first instruction.
+ * @throws Error if `startAddress` is negative, fractional, or outside the safe range.
+ */
+const assertStartAddress = (startAddress: number): void => {
+  if (!Number.isSafeInteger(startAddress) || startAddress < 0) {
+    throw new Error(`startAddress must be a nonnegative safe integer, got ${startAddress}`);
+  }
+};
+
 /** Accumulated state folded out of the `Placed` records emitted by `layout`. */
-type FoldState = Readonly<{
+type FoldState = {
   symbols: Map<string, number>;
   labelSections: Map<string, string>;
   globalLabels: Set<string>;
@@ -83,117 +126,8 @@ type FoldState = Readonly<{
   sectionSizes: Map<string, number>;
   sectionAlignments: Map<string, number>;
   seenSections: Set<string>;
-  hasCompressed: { value: boolean };
-}>;
-
-/** One reducer folding a `Placed` record into the accumulated layout state. */
-type PlacedReducer = Readonly<{ add: (state: FoldState, placed: Placed) => void }>;
-
-/**
- * Fold a `Placed` record into the symbol and global-label maps.
- *
- * @param state - Accumulated fold state.
- * @param placed - Layout record to fold.
- */
-const foldSymbols = (state: FoldState, placed: Placed): void => {
-  if (placed.kind === 'label') {
-    state.symbols.set(placed.name, placed.address);
-    state.labelSections.set(placed.name, placed.section);
-  } else if (placed.kind === 'global') {
-    state.globalLabels.add(placed.name);
-  }
+  hasCompressed: boolean;
 };
-
-/**
- * Fold a `Placed` record into the collected symbol references.
- *
- * @param state - Accumulated fold state.
- * @param placed - Layout record to fold.
- */
-const foldReferences = (state: FoldState, placed: Placed): void => {
-  if (placed.kind === 'directive') {
-    for (const relocation of placed.relocations) {
-      state.references.push({ symbol: relocation.symbolName, line: placed.line });
-    }
-  } else if (placed.kind === 'instruction') {
-    for (const symbol of placed.references) {
-      state.references.push({ symbol, line: placed.line });
-    }
-  }
-};
-
-/**
- * Fold a `Placed` record into the per-section relocation lists.
- *
- * @param state - Accumulated fold state.
- * @param placed - Layout record to fold.
- */
-const foldRelocations = (state: FoldState, placed: Placed): void => {
-  if (placed.kind === 'directive') {
-    const sectionRelocs = state.sectionRelocations.get(placed.section)!;
-    for (const relocation of placed.relocations) sectionRelocs.push(relocation);
-  } else if (placed.kind === 'instruction') {
-    const sectionRelocs = state.sectionRelocations.get('.text')!;
-    for (const relocation of placed.relocations) sectionRelocs.push(relocation);
-  }
-};
-
-/**
- * Fold a `Placed` record into per-section sizes, alignments, and visibility.
- *
- * @param state - Accumulated fold state.
- * @param placed - Layout record to fold.
- */
-const foldSections = (state: FoldState, placed: Placed): void => {
-  if (placed.kind === 'section') {
-    state.seenSections.add(placed.name);
-    return;
-  }
-  if (placed.kind === 'directive') {
-    state.sectionSizes.set(
-      placed.section,
-      (state.sectionSizes.get(placed.section) || 0) + placed.size
-    );
-    // Update section alignment from the requested alignment value.
-    if (placed.alignment !== null) {
-      const currentAlign = state.sectionAlignments.get(placed.section)!;
-      if (placed.alignment > currentAlign) {
-        state.sectionAlignments.set(placed.section, placed.alignment);
-      }
-    }
-    return;
-  }
-  if (placed.kind === 'instruction') {
-    state.sectionSizes.set('.text', (state.sectionSizes.get('.text') || 0) + placed.size);
-  }
-};
-
-/**
- * Fold a `Placed` record's compressed flag into the accumulated flag.
- *
- * @param state - Accumulated fold state.
- * @param placed - Layout record to fold.
- */
-const foldCompressed = (state: FoldState, placed: Placed): void => {
-  if (placed.kind === 'directive' || placed.kind === 'instruction') {
-    if (placed.compressed) state.hasCompressed.value = true;
-  }
-};
-
-const symbolReducer: PlacedReducer = { add: foldSymbols };
-const referenceReducer: PlacedReducer = { add: foldReferences };
-const relocationReducer: PlacedReducer = { add: foldRelocations };
-const sectionReducer: PlacedReducer = { add: foldSections };
-const compressedReducer: PlacedReducer = { add: foldCompressed };
-
-/** One reducer per concept: symbols, references, relocations, sections, compressed. */
-const REDUCERS: readonly PlacedReducer[] = [
-  symbolReducer,
-  referenceReducer,
-  relocationReducer,
-  sectionReducer,
-  compressedReducer,
-];
 
 /**
  * Whether a section belongs in the output: entered sections, non-empty
@@ -208,50 +142,52 @@ const shouldIncludeSection = (state: FoldState, section: string, size: number): 
   state.seenSections.has(section) || size > 0 || section === '.text';
 
 /**
- * Build the sectionStates map from folded per-section sizes and alignments.
+ * Resolve a section's output alignment, raising `.text` to 2-byte alignment
+ * when compressed instructions or 2-byte padding are present.
+ *
+ * @param state - Accumulated fold state.
+ * @param section - Section name.
+ * @param hasCompressed - Whether any compressed instruction or padding occurred.
+ * @returns The section alignment in bytes.
+ */
+const sectionAlignment = (state: FoldState, section: string, hasCompressed: boolean): number => {
+  const alignment = state.sectionAlignments.get(section)!;
+  if (section !== '.text') return alignment;
+  return hasCompressed ? Math.max(alignment, 2) : alignment;
+};
+
+/**
+ * Build the per-section state map from folded sizes, alignments, and
+ * relocations.
  *
  * @param state - Accumulated fold state.
  * @param hasCompressed - Whether any compressed instruction or padding occurred.
- * @returns Per-section ELF section states.
+ * @returns Per-section states keyed by section name.
  */
-const buildSectionStates = (
-  state: FoldState,
-  hasCompressed: boolean
-): Map<string, SectionState> => {
-  const sectionStates = new Map<string, SectionState>();
+const buildSections = (state: FoldState, hasCompressed: boolean): Map<string, SectionState> => {
+  const sections = new Map<string, SectionState>();
   for (const section of SECTION_NAMES) {
     const size = state.sectionSizes.get(section)!;
     // Skip sections that were never entered and have no size, except .text which is always present.
     if (!shouldIncludeSection(state, section, size)) continue;
-    const shType = section === '.bss' ? SHT_NOBITS : SHT_PROGBITS;
-    let flags = SHF_ALLOC;
-    if (section === '.text') flags |= SHF_EXECINSTR;
-    if (section === '.data' || section === '.bss') flags |= SHF_WRITE;
-    const alignment = state.sectionAlignments.get(section)!;
-    // Update .text alignment based on compressed instructions.
-    if (section === '.text' && hasCompressed && alignment < 2) {
-      state.sectionAlignments.set('.text', 2);
-    }
-    sectionStates.set(section, {
+    sections.set(section, {
       name: section,
-      shType,
-      flags,
       size,
-      alignment: section === '.text' && hasCompressed ? Math.max(alignment, 2) : alignment,
+      alignment: sectionAlignment(state, section, hasCompressed),
+      relocations: state.sectionRelocations.get(section) ?? [],
     });
   }
 
-  // Ensure .text always present
-  if (!sectionStates.has('.text')) {
-    sectionStates.set('.text', {
+  // .text is always present, even for empty source.
+  if (!sections.has('.text')) {
+    sections.set('.text', {
       name: '.text',
-      shType: SHT_PROGBITS,
-      flags: SHF_ALLOC | SHF_EXECINSTR,
       size: 0,
       alignment: hasCompressed ? 2 : 4,
+      relocations: state.sectionRelocations.get('.text') ?? [],
     });
   }
-  return sectionStates;
+  return sections;
 };
 
 /**
@@ -265,61 +201,80 @@ const buildSectionStates = (
  * for unrestricted mode.
  * @returns The resolved symbol table and the collected symbol references.
  */
-export const buildSymbolTableWithRefs = async (
+export const summarizeLayout = async (
   lines: AsyncIterable<string>,
   startAddress = 0,
   allowedExtensions?: { readonly set: ReadonlySet<string>; readonly isa: string }
-): Promise<SymbolTableWithReferences> => {
-  if (!Number.isSafeInteger(startAddress) || startAddress < 0) {
-    throw new Error(`startAddress must be a nonnegative safe integer, got ${startAddress}`);
-  }
+): Promise<LayoutSummary> => {
+  assertStartAddress(startAddress);
 
   const state: FoldState = {
     symbols: new Map<string, number>(),
     labelSections: new Map<string, string>(),
     globalLabels: new Set<string>(),
     references: [],
-    sectionRelocations: new Map<string, RelocationSpec[]>([
-      ['.text', []],
-      ['.data', []],
-      ['.rodata', []],
-      ['.bss', []],
-    ]),
-    sectionSizes: new Map<string, number>([
-      ['.text', 0],
-      ['.data', 0],
-      ['.rodata', 0],
-      ['.bss', 0],
-    ]),
-    sectionAlignments: new Map<string, number>([
-      ['.text', 4],
-      ['.data', 8],
-      ['.rodata', 8],
-      ['.bss', 8],
-    ]),
+    sectionRelocations: new Map(SECTION_NAMES.map((name) => [name, []])),
+    sectionSizes: new Map(SECTION_NAMES.map((name) => [name, 0])),
+    sectionAlignments: new Map(SECTION_DEFAULTS.map(({ name, alignment }) => [name, alignment])),
     seenSections: new Set<string>(['.text']),
-    hasCompressed: { value: false },
+    hasCompressed: false,
   };
 
   for await (const placed of layout(lines, startAddress, allowedExtensions)) {
-    for (const reducer of REDUCERS) reducer.add(state, placed);
+    if (placed.kind === 'label') {
+      state.symbols.set(placed.name, placed.address);
+      state.labelSections.set(placed.name, placed.section);
+      continue;
+    }
+    if (placed.kind === 'global') {
+      state.globalLabels.add(placed.name);
+      continue;
+    }
+    if (placed.kind === 'section') {
+      state.seenSections.add(placed.name);
+      continue;
+    }
+
+    // Directives and instructions both occupy bytes in their section.
+    const { section } = placed;
+    state.sectionSizes.set(section, state.sectionSizes.get(section)! + placed.size);
+    state.sectionRelocations.get(section)!.push(...placed.relocations);
+    if (placed.compressed) state.hasCompressed = true;
+
+    if (placed.kind === 'directive') {
+      // A directive's relocations name the symbols its data refers to.
+      for (const relocation of placed.relocations) {
+        state.references.push({ symbol: relocation.symbolName, line: placed.line });
+      }
+      if (placed.alignment !== null) {
+        const current = state.sectionAlignments.get(section)!;
+        if (placed.alignment > current) state.sectionAlignments.set(section, placed.alignment);
+      }
+      continue;
+    }
+
+    for (const symbol of placed.references) {
+      state.references.push({ symbol, line: placed.line });
+    }
   }
 
-  const hasCompressed = state.hasCompressed.value;
+  const { hasCompressed } = state;
 
-  // Convert sectionRelocations map to ReadonlyMap, dropping empty sections.
-  const sectionRelocations = new Map<string, readonly RelocationSpec[]>();
-  for (const [section, relocs] of state.sectionRelocations) {
-    if (relocs.length > 0) sectionRelocations.set(section, relocs);
+  // Join the per-label address, section, and binding into one record per name.
+  const symbols = new Map<string, SymbolInfo>();
+  for (const [name, address] of state.symbols) {
+    symbols.set(name, {
+      address,
+      section: state.labelSections.get(name)!,
+      global: state.globalLabels.has(name),
+    });
   }
 
   return {
-    symbols: state.symbols,
+    symbols,
     references: state.references,
     hasCompressed,
     globalLabels: state.globalLabels,
-    sectionStates: buildSectionStates(state, hasCompressed),
-    sectionRelocations,
-    labelSections: state.labelSections,
+    sections: buildSections(state, hasCompressed),
   };
 };

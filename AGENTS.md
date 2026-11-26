@@ -9,7 +9,7 @@
 - **Node.js >= 24.2** (declared in `package.json` `engines.node`; required for `import.meta.main`)
 - **ESM-only** (`"type": "module"` in `package.json`)
 - **TypeScript 7** (`^7.0.2`; uses `ES2022` target and `ESNext` module)
-- **Package-import `#` specifiers** — imports look like `#instructions`, `#symbol-table`, `#testing/stream` — no relative imports anywhere in source
+- **Package-import `#` specifiers** — imports look like `#instructions`, `#layout-summary`, `#testing/stream` — no relative imports anywhere in source
 - **`moduleResolution: "bundler"`** in `tsconfig.json` (paths map `#*` → `./src/*` and `#testing/*` → `./testing/*`)
 - **Commander** (`^15.0.0`) is the only runtime dependency
 
@@ -37,16 +37,27 @@ Tests are **colocated** at `src/**/*.test.ts`. Shared test helpers live in `test
 src/
 ├── index.ts                 # Public barrel — exports only the named assemble function
 ├── bin.ts                   # Executable entry (#!/usr/bin/env node) and CLI implementation
-├── parse.ts                 # Standalone parsers: parseInstruction, parseIntegerLiteral (named exports)
-├── statements.ts            # Pure line parser: parseStatement → directive or instruction (named export)
-├── layout.ts                # Streaming layout pass: layout → Placed records (default export)
-├── symbol-table.ts          # buildSymbolTableWithRefs — folds Placed records (named export)
+├── assemble.ts              # Public two-pass assembler, input streams, and option validation
+├── parse.ts                 # Lexical primitives: parseIntegerLiteral, parseOperator, parseSymbolDefinition (named exports)
+├── statements/              # Package: pass-0 source parser (barrel: #statements)
+│   ├── index.ts             # Barrel — re-exports the parser as `parse` plus its types
+│   ├── parse.ts             # Streaming source → statements (default export parse)
+│   ├── labels.ts            # Label extraction and symbol-name patterns
+│   ├── instructions.ts      # Mnemonic validation and operand classification
+│   └── directives.ts        # Directive payload extraction
+├── layout/                  # Package: pass 1 (barrel: #layout)
+│   ├── index.ts             # Barrel — summarizeLayout, definedSymbols, layout, section model
+│   ├── statements.ts        # Pure line parser: parseStatement → directive or instruction
+│   ├── layout.ts            # Streaming layout pass: layout → Placed records (default export)
+│   ├── instruction-analysis.ts # Per-instruction length, references, and relocations
+│   └── layout-summary.ts    # summarizeLayout, definedSymbols — folds Placed records
+├── encode.ts                # Streaming instruction encoder (named export)
+├── march.ts                 # -march parsing, validation, and per-instruction extension checks (named exports)
 ├── utils/
 │   ├── bytes.ts             # Little-endian 16/32-bit serializers (named exports)
-│   └── integer.ts           # Nonnegative safe-integer conversion (named export safeInteger)
-├── assemble/
-│   ├── index.ts             # Public two-pass assembler, input streams, and option validation
-│   └── encode.ts            # Streaming instruction encoder (named export)
+│   ├── fileLines.ts         # Streaming per-file line reader (default export fileLines)
+│   ├── integer.ts           # Nonnegative safe-integer conversion (named export safeInteger)
+│   └── string.ts            # Quote-aware stripComment, splitOutsideQuotes, splitArgs, decodeString (named exports)
 ├── instructions/
 │   ├── index.ts             # Package barrel — named re-exports INSTRUCTION_MAP, resolveOperands, InstructionSignature
 │   ├── instruction-map.ts   # INSTRUCTION_MAP — the authoritative mnemonic→entry registry
@@ -56,7 +67,7 @@ src/
 │   └── pseudo.ts            # Pseudo-instruction expansion encoders
 ```
 
-**Package rule**: Every directory with an `index.ts` is a _package_. Other modules in that directory are private outside the package — they may only be imported by siblings through the package namespace or by `src/**/*.test.ts` files (which are exempt from the sibling-private restriction but still must use `#` imports, never relative paths). Oxlint enforces this via `no-restricted-imports` entries generated from that same `index.ts` discovery in `oxlint.config.ts`.
+**Package rule**: Every directory with an `index.ts` is a _package_ (`instructions/`, `layout/`, `utils/`). Other modules in that directory are private outside the package — they may only be imported by siblings through the package namespace or by `src/**/*.test.ts` files (which are exempt from the sibling-private restriction but still must use `#` imports, never relative paths). Oxlint enforces this via `no-restricted-imports` entries generated from that same `index.ts` discovery in `oxlint.config.ts`.
 
 **Export style**: direct exports are inline at the declaration (`export const`, `export async function*`, `export type`). Post-declaration `export { ... }` statements are reserved for package barrel re-exports in `index.ts`.
 
@@ -68,13 +79,13 @@ src/
 - Anonymous default exports are prohibited.
 - Type-only exports do not create impossible default-export requirements.
 - `index.ts` barrels use **named re-exports** (`export { name }`) regardless of count; the single-export rule still applies to barrel files.
-- Example: `src/index.ts` does `export { assemble } from '#assemble';` and has no other exports. `INSTRUCTION_MAP` and `buildSymbolTable` remain internal and are available only through their internal package imports, never the public package root.
+- Example: `src/index.ts` does `export { assemble } from '#assemble';` and has no other exports. `INSTRUCTION_MAP` and `summarizeLayout` remain internal and are available only through their internal package imports, never the public package root.
 
 **Test files** (`src/**/*.test.ts`) may deep-import private instruction modules to exercise encoders directly; they are exempt from the package-private boundary but still must use `#` imports with no `.js` extension and no relative paths.
 
 ## 5. Streaming assembly contract
 
-The package root exposes exactly one named export, `assemble`, implemented in `assemble/index.ts`:
+The package root exposes exactly one named export, `assemble`, implemented in `assemble.ts`:
 
 ```ts
 async function* assemble(
@@ -85,45 +96,50 @@ async function* assemble(
 
 - This is a **direct async generator**, not a promise for a generator. Consumers use `for await (const chunk of assemble(...))` without awaiting the call itself.
 - A string is always assembly source text. A readonly string array contains file paths; an empty array is empty source and never means stdin.
-- `AssembleOptions` is private to `assemble/index.ts`. It contains `defsym` (repeatable `symbol=value` definitions) and `marchAttr` (whether to emit `.riscv.attributes` section).
+- `AssembleOptions` is private to `assemble.ts`. It contains `defsym` (repeatable `symbol=value` definitions) and `marchAttr` (whether to emit `.riscv.attributes` section).
 - Three streaming passes happen when the generator is iterated (see the per-pass sections below). The output is always an **ELF64 ET_REL** object, streamed as the sequence: ELF header, `.text` instruction chunks, trailer sections.
 - Path arrays are streamed with `createReadStream` and `readline` on each pass. Source strings are split and streamified afresh. Production source must not synchronously open or read files.
 
-### Internal pass 1: buildSymbolTableWithRefs
+### Internal pass 1: summarizeLayout
 
 ```ts
-type SectionState = Readonly<{
-  name: string;
-  shType: number;
-  flags: number;
-  size: number;
-  alignment: number;
+type SymbolInfo = Readonly<{
+  address: number;
+  section: string | null; // null = absolute (--defsym)
+  global: boolean;
 }>;
 
-type SymbolTableWithReferences = Readonly<{
-  symbols: ReadonlyMap<string, number>;
+type SectionState = Readonly<{
+  name: string;
+  size: number;
+  alignment: number;
+  relocations: readonly RelocationSpec[];
+}>;
+
+type LayoutSummary = Readonly<{
+  symbols: ReadonlyMap<string, SymbolInfo>;
   references: readonly SymbolReference[];
   hasCompressed: boolean;
   globalLabels: ReadonlySet<string>;
-  sectionStates: ReadonlyMap<string, SectionState>;
-  sectionRelocations: ReadonlyMap<string, readonly RelocationSpec[]>;
-  labelSections: ReadonlyMap<string, string>;
+  sections: ReadonlyMap<string, SectionState>;
 }>;
 
-const buildSymbolTableWithRefs = async (
+const summarizeLayout = async (
   lines: AsyncIterable<string>,
   startAddress?: number,
   allowedExtensions?: { readonly set: ReadonlySet<string>; readonly isa: string }
-): Promise<SymbolTableWithReferences>
+): Promise<LayoutSummary>
 ```
 
-- Implemented as a three-stage pipeline. `parseStatement` in `statements.ts` is a pure line parser returning the leading labels plus a directive or instruction. `layout` in `layout.ts` is an `AsyncGenerator<Placed>` that owns all section state (cursors, alignments, compressed detection) and emits one record per label, section switch, global, directive, or instruction, including each instruction's precomputed references and relocations. `buildSymbolTableWithRefs` is a thin driver that folds those records through five reducers (symbols, references, relocations, sections, compressed); it never recomputes addresses, sizes, or relocations.
+- Implemented as a three-stage pipeline. `parseStatement` in `statements.ts` is a pure line parser returning the leading labels plus a directive or instruction. `layout` in `layout.ts` is an `AsyncGenerator<Placed>` that owns all section state (cursors, alignments, compressed detection) and emits one record per label, section switch, global, directive, or instruction, including each instruction's precomputed references and relocations. `summarizeLayout` in `layout-summary.ts` is a thin driver that folds those records in a single `fold` function (a `kind` dispatch that accumulates symbols, references, relocations, section sizes/alignments, and the compressed flag); it never recomputes addresses, sizes, or relocations. Per-instruction analysis (registry lookup, encoded length, symbol references, relocation derivation, zero-substituted operands) lives in `instruction-analysis.ts` and touches no section state, so `layout.ts` itself only walks sections and cursors. `definedSymbols` (defsym parsing into an absolute symbol map) lives beside `summarizeLayout` in `layout-summary.ts`.
 - Consumes the source stream once to resolve labels to byte addresses, compute per-section sizes, detect compressed (`c.*`) instructions, collect relocation specifications per section for every symbol-referencing operand (including data-directive symbol operands), and collect every operand text that is not a register name or integer literal (as a `SymbolReference`).
 - Handles section-switching directives (`.text`, `.data`, `.rodata`, `.bss`, `.section`), data directives (`.word`, `.dword`, `.byte`, `.half`, `.short`, `.string`, `.asciz`, `.zero`, `.space`, `.align`, `.balign`, `.p2align`), and global-visibility directives (`.globl`, `.global`).
 - Alignment semantics: `.align <e>` / `.p2align <e>` align to `2^<e>`-byte boundary (power-of-two exponent); `.balign <n>` aligns to `<n>`-byte boundary. `.align 0` is a no-op. Text padding uses 4-byte NOP (`0x00000013`) and/or 2-byte c.nop (`0x0001`); data padding uses zeros. BSS permits only `.zero`/`.space` and alignment directives.
 - Rejects unknown mnemonics, unknown directives, malformed labels, duplicate labels, non-numeric `li` immediates, and invalid data-directive arguments with `Error` containing a line number.
 - `startAddress` must be a nonnegative safe integer (default `0`).
-- Returns the resolved label map, collected references, whether any compressed instruction occurs, the set of global labels, per-section states (type, flags, size, alignment), per-section relocation lists, and a mapping from label names to their containing section name.
+- Returns the resolved symbol map (each entry carrying address, containing section, and binding), collected references, whether any compressed instruction occurs, the raw `.globl` declaration set, and per-section states (size, alignment, relocations).
+- The summary is object-format agnostic: it carries no ELF section types or flags. `elf.ts` derives `sh_type`/`sh_flags` from the section names in `SECTION_NAMES` (exported by `layout.ts`), and both modules take per-section default alignments from the single `SECTION_DEFAULTS` table there.
+- `assemble.ts` merges `definedSymbols(defsym)` into `summary.symbols` to form the object's symbol namespace, and throws if a `--defsym` name collides with a source label: emitting two symbols under one name produces an invalid object. gas documents `.set` as the sanctioned override, which this assembler does not implement.
 
 ### Internal pass 2 (streaming): encode
 
@@ -160,15 +176,9 @@ type ElfParts = Readonly<{
 }>;
 
 const computeElfParts = (
-  sectionStates: ReadonlyMap<string, SectionState>,
-  sectionRelocations: ReadonlyMap<string, readonly RelocationSpec[]>,
-  labelSymbols: ReadonlyMap<string, number>,
-  references: readonly SymbolReference[],
-  predefinedSymbols: ReadonlyMap<string, number>,
-  hasCompressed: boolean,
-  marchAttr?: boolean,
-  globalLabels?: ReadonlySet<string>,
-  labelSections?: ReadonlyMap<string, string>
+  summary: LayoutSummary,
+  symbols: ReadonlyMap<string, SymbolInfo>,
+  marchAttr?: boolean
 ): ElfParts;
 
 async function* writeElfStream(
@@ -193,7 +203,7 @@ async function* writeElfStream(
 
 `assemble` performs exactly two streaming passes over the source, each re-creating the line stream:
 
-1. `buildSymbolTableWithRefs` — resolves labels, collects symbol references, computes per-section sizes, detects compressed instructions, and builds per-section relocation lists (`.rela.text`, `.rela.data`, `.rela.rodata`). Everything needed for the ELF header layout is known after this single pass.
+1. `summarizeLayout` — resolves labels, collects symbol references, computes per-section sizes, detects compressed instructions, and builds per-section relocation lists (`.rela.text`, `.rela.data`, `.rela.rodata`). Everything needed for the ELF header layout is known after this single pass.
 2. `encode` (via `writeElfStream`) — streams instruction bytes one chunk at a time. The ELF header is written first (pre-computed from pass-1 metadata), followed by `.text` chunks (streamed immediately), then `.data` chunks and `.rodata` chunks (buffered until EOF in the encode pass), then the trailer sections (`.rela.text`, `.rela.data`, `.rela.rodata`, `.symtab`, `.strtab`, `.shstrtab`, optional `.riscv.attributes`, and the section header table).
 
 Memory footprint:
@@ -286,11 +296,11 @@ type InstructionSignature = {
 
 ### `-march` enforcement
 
-`-march=VALUE` parsing and validation live in `src/assemble/march.ts`:
+`-march=VALUE` parsing and validation live in `src/march.ts`:
 `parseMarch` expands the ISA string (including gas implications like
 g→i,m,a,f,d,zicsr,zifencei and d→f), and `validateMarch` rejects unsupported
 extension names. When a non-undefined march is passed to `assemble()`,
-`buildSymbolTableWithRefs` in `symbol-table.ts` checks every instruction's
+`layout` in `layout.ts` checks every instruction's
 `requires` field against the allowed set and throws a descriptive error
 naming the mnemonic, missing extension, and ISA string during pass 1 (before
 any output). The default (no flag) is unrestricted — every mnemonic in
@@ -336,7 +346,7 @@ const parseIntegerLiteral = (text: string): bigint | null
 
 ### Symbol-table validation
 
-`symbol-table.ts` performs strict validation:
+`layout.ts` performs strict validation:
 
 - Unknown mnemonics → `Error` with line number.
 - Malformed labels (e.g., empty label, standalone `:`) → `Error` with line number.
@@ -474,7 +484,7 @@ Only `dist/`, `README.md`, and `LICENSE` are published. **`dist/` is generated a
 {
   "imports": {
     "#index": { "@risc-v-asm/source": "./src/index.ts" },
-    "#assemble": { "@risc-v-asm/source": "./src/assemble/index.ts" },
+    "#assemble": { "@risc-v-asm/source": "./src/assemble.ts" },
     "#instructions": { "@risc-v-asm/source": "./src/instructions/index.ts" },
     "#package.json": { "@risc-v-asm/source": "./package.json", "default": "./package.json" },
     "#*": { "@risc-v-asm/source": "./src/*.ts" }

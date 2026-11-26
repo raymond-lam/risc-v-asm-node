@@ -23,7 +23,7 @@
 
 import { INSTRUCTION_MAP, resolveOperands, selectSignature } from '#instructions';
 import { parseDataDirective } from '#directives';
-import layout from '#layout';
+import { layout } from '#layout';
 import type { Placed } from '#layout';
 import type { RelocationSpec } from '#relocations';
 

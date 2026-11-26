@@ -588,12 +588,12 @@ test('.riscv.attributes present and parseable under -march-attr', async () => {
     const subSize = readUleb128(attrData, pos);
     pos = subSize.end;
 
-    if (subTag.value === 0x2) {
+    if (subTag.value === 0x4) {
       // Tag_RISCV_stack_align: payload is a uleb128 value
       const alignVal = readUleb128(attrData, pos);
-      assert.strictEqual(alignVal.value, 16, 'stack_align is 16 (compressed)');
+      assert.strictEqual(alignVal.value, 16, 'stack_align is 16 for RV64I');
       foundStackAlign = true;
-    } else if (subTag.value === 0x3) {
+    } else if (subTag.value === 0x5) {
       // Tag_RISCV_arch: payload is NUL-terminated string
       const archStr = new TextDecoder().decode(
         attrData.slice(pos, subSize.value + pos - 1) // exclude NUL
@@ -608,6 +608,60 @@ test('.riscv.attributes present and parseable under -march-attr', async () => {
 
   assert.ok(foundStackAlign, 'Tag_RISCV_stack_align should be present');
   assert.ok(foundArch, 'Tag_RISCV_arch should be present');
+});
+
+test('.riscv.attributes uses psABI tags and omits c2p0 without compressed code', async () => {
+  const elf = await collectElf('nop\naddi x1, x0, 1', { marchAttr: true });
+  const idx = elf.sectionNames.indexOf('.riscv.attributes');
+  assert.ok(idx >= 0);
+  const start = elf.sectionOffsets[idx]!;
+  const data = elf.bytes.slice(start, start + elf.sectionSizes[idx]!);
+
+  /** Read an unsigned LEB128 value at `pos`. */
+  const uleb = (pos: number): { value: number; end: number } => {
+    let value = 0;
+    let shift = 0;
+    let cursor = pos;
+    for (;;) {
+      const byte = data[cursor]!;
+      value |= (byte & 0x7f) << shift;
+      shift += 7;
+      cursor += 1;
+      if ((byte & 0x80) === 0) return { value, end: cursor };
+    }
+  };
+
+  let pos = 3; // 'A', version 1, format 0
+  const tagFile = uleb(pos);
+  pos = tagFile.end;
+  const payloadSize = uleb(pos);
+  pos = payloadSize.end;
+  const payloadEnd = pos + payloadSize.value;
+
+  const subTags = new Map<number, number | string>();
+  while (pos < payloadEnd) {
+    const tag = uleb(pos);
+    pos = tag.end;
+    const length = uleb(pos);
+    pos = length.end;
+    // psABI parity rule: odd tags hold strings, even tags hold integers.
+    if (tag.value % 2 === 1) {
+      // Exclude the trailing NUL terminator.
+      subTags.set(tag.value, new TextDecoder().decode(data.slice(pos, pos + length.value - 1)));
+    } else {
+      subTags.set(tag.value, uleb(pos).value);
+    }
+    pos += length.value;
+  }
+
+  assert.strictEqual(tagFile.value, 0x1, 'Tag_file');
+  assert.strictEqual(subTags.get(0x4), 16, 'Tag_RISCV_stack_align is 16 for RV64I');
+  const arch = subTags.get(0x5);
+  assert.ok(typeof arch === 'string', 'Tag_RISCV_arch is a string');
+  assert.ok(arch.includes('rv64i'), 'arch string names the base ISA');
+  assert.ok(!arch.includes('c2p0'), 'no c2p0 without compressed instructions');
+  // Tags 2 and 3 are Tag_Section and Tag_Symbol; neither belongs at file scope.
+  assert.ok(!subTags.has(0x2) && !subTags.has(0x3), 'no mislabelled sub-tags');
 });
 
 test('.riscv.attributes section header linkage is correct', async () => {

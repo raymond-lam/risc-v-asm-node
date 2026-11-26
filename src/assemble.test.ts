@@ -90,19 +90,22 @@ test('assemble treats an empty path array as empty source', async () => {
   assert.strictEqual(text.length, 0);
 });
 
-test('assemble resolves defsym values and lets source labels override them', async () => {
+test('assemble resolves defsym values into absolute symbols', async () => {
   const defined = await collectBytes(
     assemble('addi x1, x0, value', { defsym: ['value=0b10_1010'] })
   );
   const text = readElfText(defined);
   // The ELF encode path replaces symbol references with zero placeholders.
   assert.deepEqual(text, Uint8Array.from([0x93, 0x00, 0x00, 0x00]));
+});
 
-  const overridden = await collectBytes(
-    assemble('value: addi x1, x0, value', { defsym: ['value=42'] })
+test('a defsym that collides with a source label is rejected', async () => {
+  // Redefining a symbol is an error: as(1) documents .set as the way to
+  // override a --defsym value, which this assembler does not implement.
+  await assert.rejects(
+    async () => await collectBytes(assemble('value: addi x1, x0, value', { defsym: ['value=42'] })),
+    /--defsym "value" conflicts with a source label of the same name/
   );
-  const text2 = readElfText(overridden);
-  assert.deepEqual(text2, Uint8Array.from([0x93, 0x00, 0x00, 0x00]));
 });
 
 test('assemble yields more than one chunk for multi-instruction source (streaming)', async () => {

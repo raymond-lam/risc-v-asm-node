@@ -18,7 +18,8 @@
 /* oxlint-disable complexity -- computeSectionLayout and computeElfParts are inherently complex state machines for ELF layout */
 
 import type { RelocationSpec } from '#relocations';
-import type { SymbolReference, SectionState } from '#symbol-table';
+import { SECTION_DEFAULTS, SECTION_NAMES } from '#layout';
+import type { LayoutSummary, SectionState, SymbolInfo, SymbolReference } from '#layout';
 import { bytes16, bytes32, bytes64 } from '#utils/bytes';
 
 // ---------------------------------------------------------------------------
@@ -44,8 +45,11 @@ const SHT_RISCV_ATTRIBUTES = 0x7000_0003;
 
 // RISC-V attribute tags (A-format).
 const TAG_FILE = 0x1;
-const TAG_RISCV_STACK_ALIGN = 0x2;
-const TAG_RISCV_ARCH = 0x3;
+const TAG_RISCV_STACK_ALIGN = 0x4;
+const TAG_RISCV_ARCH = 0x5;
+
+// Tag_RISCV_stack_align defaults to 16 for RV32I/RV64I; 4 applies only to RV32E.
+const RISCV_STACK_ALIGN = 16;
 
 const SHF_WRITE = 0x1;
 const SHF_ALLOC = 0x2;
@@ -233,66 +237,51 @@ type SymMeta = {
 /**
  * Build the sorted symbol-table entries.
  */
+/**
+ * Build the sorted symbol-table entries from the merged symbol namespace.
+ *
+ * Every name the object defines comes from `symbols`; every referenced or
+ * `.globl`-declared name the object does not define becomes one undefined
+ * symbol, listed once regardless of how many ways it was mentioned.
+ *
+ * @param symbols - Merged label and --defsym symbol definitions.
+ * @param references - Symbol references collected during layout.
+ * @param globalLabels - Raw `.globl` declarations.
+ * @param sectionIndexMap - Section name to section header index.
+ * @returns The symbol-table entries, led by the reserved null entry.
+ */
 const buildSymEntries = (
-  labelSymbols: ReadonlyMap<string, number>,
+  symbols: ReadonlyMap<string, SymbolInfo>,
   references: readonly SymbolReference[],
-  predefinedSymbols: ReadonlyMap<string, number>,
-  globalLabels: ReadonlySet<string> = new Set<string>(),
-  labelSections: ReadonlyMap<string, string> = new Map<string, string>(),
-  sectionIndexMap: ReadonlyMap<string, number> = new Map<string, number>()
+  globalLabels: ReadonlySet<string>,
+  sectionIndexMap: ReadonlyMap<string, number>
 ): SymMeta[] => {
-  const definedLabels = new Set(labelSymbols.keys());
-
-  // Collect undefined symbol names.
-  const undefinedRefs = new Set<string>();
+  // Names mentioned but never defined: referenced by an operand, or declared
+  // .globl without a matching label.
+  const undefinedNames = new Set<string>();
   for (const ref of references) {
-    if (!definedLabels.has(ref.symbol) && !predefinedSymbols.has(ref.symbol)) {
-      undefinedRefs.add(ref.symbol);
-    }
+    if (!symbols.has(ref.symbol)) undefinedNames.add(ref.symbol);
+  }
+  for (const name of globalLabels) {
+    if (!symbols.has(name)) undefinedNames.add(name);
   }
 
-  // Per-section label→index helper.
-  const shndxFor = (name: string): number => {
-    const sec = labelSections.get(name);
-    if (sec) return sectionIndexMap.get(sec) ?? SEC_TEXT;
-    return SEC_TEXT;
-  };
-
-  // Local and global defined symbols.
   const locals: SymMeta[] = [];
-  const definedGlobals: SymMeta[] = [];
-  for (const name of definedLabels) {
-    const shndx = shndxFor(name);
-    if (globalLabels.has(name)) {
-      definedGlobals.push({
-        name,
-        value: labelSymbols.get(name)!,
-        shndx,
-        isGlobal: true,
-      });
-    } else {
-      locals.push({ name, value: labelSymbols.get(name)!, shndx, isGlobal: false });
-    }
+  const globals: SymMeta[] = [];
+  for (const [name, info] of symbols) {
+    const entry: SymMeta = {
+      name,
+      value: info.address,
+      shndx: info.section === null ? SHN_ABS : (sectionIndexMap.get(info.section) ?? SEC_TEXT),
+      isGlobal: info.global,
+    };
+    if (info.global) globals.push(entry);
+    else locals.push(entry);
   }
   locals.sort((a, b) => a.name.localeCompare(b.name));
 
-  // Global symbols: defined globals, --defsym, undefined refs, .globl-only.
-  const globals: SymMeta[] = [...definedGlobals];
-  for (const name of predefinedSymbols.keys()) {
-    globals.push({
-      name,
-      value: predefinedSymbols.get(name)!,
-      shndx: SHN_ABS,
-      isGlobal: true,
-    });
-  }
-  for (const name of undefinedRefs) {
+  for (const name of undefinedNames) {
     globals.push({ name, value: 0, shndx: SHN_UNDEF, isGlobal: true });
-  }
-  for (const name of globalLabels) {
-    if (!definedLabels.has(name) && !predefinedSymbols.has(name)) {
-      globals.push({ name, value: 0, shndx: SHN_UNDEF, isGlobal: true });
-    }
   }
   globals.sort((a, b) => a.name.localeCompare(b.name));
 
@@ -390,8 +379,6 @@ const buildRelaBuffer = (
 // ---------------------------------------------------------------------------
 
 /** Fixed content sections (always present in the section header table). */
-const CONTENT_SECTIONS = ['.text', '.data', '.rodata', '.bss'] as const;
-
 /** Rela sections and their target sections. */
 const RELA_SECTION_DEFS = [
   { rela: '.rela.text', target: '.text' },
@@ -402,25 +389,13 @@ const RELA_SECTION_DEFS = [
 /** Metadata sections (always present). */
 /** Default state for content sections that may be absent from sectionStates. */
 const defaultSectionState = (name: string, hasCompressed: boolean): SectionState => {
-  if (name === '.text') {
-    return {
-      name,
-      shType: SHT_PROGBITS,
-      flags: SHF_ALLOC | SHF_EXECINSTR,
-      size: 0,
-      alignment: hasCompressed ? 2 : 4,
-    };
-  }
-  if (name === '.data') {
-    return { name, shType: SHT_PROGBITS, flags: SHF_ALLOC | SHF_WRITE, size: 0, alignment: 8 };
-  }
-  if (name === '.rodata') {
-    return { name, shType: SHT_PROGBITS, flags: SHF_ALLOC, size: 0, alignment: 8 };
-  }
-  if (name === '.bss') {
-    return { name, shType: SHT_NOBITS, flags: SHF_ALLOC | SHF_WRITE, size: 0, alignment: 8 };
-  }
-  return { name, shType: SHT_PROGBITS, flags: SHF_ALLOC, size: 0, alignment: 4 };
+  const fallback = SECTION_DEFAULTS.find((section) => section.name === name)?.alignment ?? 1;
+  return {
+    name,
+    size: 0,
+    alignment: name === '.text' && hasCompressed ? 2 : fallback,
+    relocations: [],
+  };
 };
 
 /**
@@ -441,8 +416,7 @@ type SectionLayoutEntry = Readonly<{
 }>;
 
 const computeSectionLayout = (
-  sectionStates: ReadonlyMap<string, SectionState>,
-  sectionRelocations: ReadonlyMap<string, readonly RelocationSpec[]>,
+  sections: ReadonlyMap<string, SectionState>,
   symtabSize: number,
   strtabSize: number,
   shstrtabSize: number,
@@ -464,7 +438,7 @@ const computeSectionLayout = (
   // Track which rela sections have entries.
   const relaSizes = new Map<string, number>();
   for (const def of RELA_SECTION_DEFS) {
-    const relocs = sectionRelocations.get(def.target);
+    const relocs = sections.get(def.target)?.relocations;
     const size = relocs ? relocs.length * ELF64_RELA_ENTSIZE : 0;
     if (size > 0) relaSizes.set(def.rela, size);
   }
@@ -474,7 +448,7 @@ const computeSectionLayout = (
   for (const def of RELA_SECTION_DEFS) {
     if (relaSizes.has(def.rela)) relaCount++;
   }
-  const symIndex = 1 + CONTENT_SECTIONS.length + relaCount;
+  const symIndex = 1 + SECTION_NAMES.length + relaCount;
   const strIndex = symIndex + 1;
   const shstrIndex = strIndex + 1;
   const attrIndex = emitAttributes ? shstrIndex + 1 : 0;
@@ -494,11 +468,11 @@ const computeSectionLayout = (
   });
 
   // 1-4: Content sections
-  for (const name of CONTENT_SECTIONS) {
-    const state = sectionStates.get(name) ?? defaultSectionState(name, hasCompressed);
+  for (const name of SECTION_NAMES) {
+    const state = sections.get(name) ?? defaultSectionState(name, hasCompressed);
     const index = entries.length;
     indexMap.set(name, index);
-    const type = name === '.bss' ? SHT_NOBITS : state.shType !== 0 ? state.shType : SHT_PROGBITS;
+    const type = name === '.bss' ? SHT_NOBITS : SHT_PROGBITS;
     const flags =
       name === '.text'
         ? SHF_ALLOC | SHF_EXECINSTR
@@ -715,37 +689,28 @@ type ElfParts = Readonly<{
  * Compute all ELF section pieces needed to write a complete ELF64 ET_REL
  * object with support for .text, .data, .rodata, .bss sections.
  *
- * @param sectionStates - Per-section metadata from pass 1.
- * @param sectionRelocations - Per-section relocation lists from pass 1.
- * @param labelSymbols - Label symbol definitions (offset within section).
- * @param labelSections - Label → section name map.
- * @param references - Symbol references from the first pass.
- * @param predefinedSymbols - --defsym definitions.
- * @param hasCompressed - Whether any 2-byte compressed instruction is present.
+ * ELF-specific section types and flags are derived here from each section's
+ * name; the layout summary itself carries no object-format details.
+ *
+ * @param summary - Per-section metadata, references, and flags from pass 1.
+ * @param symbols - Merged label and --defsym symbol definitions.
  * @param marchAttr - Whether to emit .riscv.attributes section.
- * @param globalLabels - Set of .globl global labels.
  * @returns Pre-computed ELF parts.
  */
 export const computeElfParts = (
-  sectionStates: ReadonlyMap<string, SectionState>,
-  sectionRelocations: ReadonlyMap<string, readonly RelocationSpec[]>,
-  labelSymbols: ReadonlyMap<string, number>,
-  references: readonly SymbolReference[],
-  predefinedSymbols: ReadonlyMap<string, number>,
-  hasCompressed: boolean,
-  marchAttr?: boolean,
-  globalLabels: ReadonlySet<string> = new Set<string>(),
-  labelSections: ReadonlyMap<string, string> = new Map<string, string>()
+  summary: LayoutSummary,
+  symbols: ReadonlyMap<string, SymbolInfo>,
+  marchAttr?: boolean
 ): ElfParts => {
+  const { sections, references, globalLabels, hasCompressed } = summary;
   const emitAttributes = marchAttr === true;
 
   // Build .riscv.attributes content if requested.
-  const stackAlign = hasCompressed ? 16 : 4;
   const archParts: string[] = ['rv64i2p1_m2p0'];
   if (hasCompressed) archParts.push('c2p0');
   const archString = archParts.join('_');
   const attrData = emitAttributes
-    ? buildRiscvAttributes(stackAlign, archString)
+    ? buildRiscvAttributes(RISCV_STACK_ALIGN, archString)
     : new Uint8Array(0);
 
   // Collect all section names for .shstrtab.
@@ -757,7 +722,7 @@ export const computeElfParts = (
   allNames.add('.bss');
   // Rela sections if they have entries.
   for (const def of RELA_SECTION_DEFS) {
-    const relocs = sectionRelocations.get(def.target);
+    const relocs = sections.get(def.target)?.relocations;
     if (relocs && relocs.length > 0) allNames.add(def.rela);
   }
   allNames.add('.symtab');
@@ -771,8 +736,7 @@ export const computeElfParts = (
 
   // Compute section layout to determine indices.
   const { entries, indexMap } = computeSectionLayout(
-    sectionStates,
-    sectionRelocations,
+    sections,
     0, // symtabSize - will update below
     0, // strtabSize
     shstrData.length,
@@ -784,14 +748,7 @@ export const computeElfParts = (
   );
 
   // Build symbol table entries.
-  const symEntries = buildSymEntries(
-    labelSymbols,
-    references,
-    predefinedSymbols,
-    globalLabels,
-    labelSections,
-    indexMap
-  );
+  const symEntries = buildSymEntries(symbols, references, globalLabels, indexMap);
 
   // Build symbol-name → sym-index map.
   const symIdx = new Map<string, number>();
@@ -818,9 +775,9 @@ export const computeElfParts = (
   const symtabData = buildSymtabBuffer(symEntries, strOffsets);
 
   // Build per-section rela buffers.
-  const relaTextData = buildRelaBuffer(sectionRelocations.get('.text') ?? [], symIdx);
-  const relaDataData = buildRelaBuffer(sectionRelocations.get('.data') ?? [], symIdx);
-  const relaRodataData = buildRelaBuffer(sectionRelocations.get('.rodata') ?? [], symIdx);
+  const relaTextData = buildRelaBuffer(sections.get('.text')?.relocations ?? [], symIdx);
+  const relaDataData = buildRelaBuffer(sections.get('.data')?.relocations ?? [], symIdx);
+  const relaRodataData = buildRelaBuffer(sections.get('.rodata')?.relocations ?? [], symIdx);
 
   // Symtab section indices.
   const strIndex = indexMap.get('.strtab') ?? entries.length;
@@ -833,8 +790,7 @@ export const computeElfParts = (
     shstrndx: finalShstrndx,
     flags: finalFlags,
   } = computeSectionLayout(
-    sectionStates,
-    sectionRelocations,
+    sections,
     symtabData.length,
     strData.length,
     shstrData.length,

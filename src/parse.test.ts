@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { parseIntegerLiteral, parseInstruction } from '#parse';
+import { parseIntegerLiteral, parseSymbolDefinition } from '#parse';
 
 test('parseIntegerLiteral', () => {
   assert.strictEqual(parseIntegerLiteral('42'), 42n);
@@ -16,40 +16,27 @@ test('parseIntegerLiteral', () => {
   assert.strictEqual(parseIntegerLiteral(''), null);
 });
 
-test('parseInstruction', () => {
-  assert.deepEqual(parseInstruction('addi x1, x0, 42'), {
-    mnemonic: 'addi',
-    operands: ['x1', 'x0', '42'],
+test('parseSymbolDefinition', () => {
+  assert.deepEqual(parseSymbolDefinition('value=42'), { symbol: 'value', valueText: '42' });
+  assert.deepEqual(parseSymbolDefinition('_private=0x10'), {
+    symbol: '_private',
+    valueText: '0x10',
   });
-  assert.deepEqual(parseInstruction('nop'), { mnemonic: 'nop', operands: [] });
-  assert.deepEqual(parseInstruction('label: addi x1, x0, 1'), {
-    mnemonic: 'addi',
-    operands: ['x1', 'x0', '1'],
+  assert.deepEqual(parseSymbolDefinition('.local=0b1010'), {
+    symbol: '.local',
+    valueText: '0b1010',
   });
-  assert.deepEqual(parseInstruction('addi x1, x0, 42  # comment'), {
-    mnemonic: 'addi',
-    operands: ['x1', 'x0', '42'],
+  assert.deepEqual(parseSymbolDefinition('$dollar=7'), { symbol: '$dollar', valueText: '7' });
+  assert.deepEqual(parseSymbolDefinition('value=-1'), { symbol: 'value', valueText: '-1' });
+  assert.deepEqual(parseSymbolDefinition('value=0b10_1010'), {
+    symbol: 'value',
+    valueText: '0b10_1010',
   });
-  assert.deepEqual(parseInstruction('addi x1, x0, 1  // comment'), {
-    mnemonic: 'addi',
-    operands: ['x1', 'x0', '1'],
-  });
-  assert.deepEqual(parseInstruction('  # comment'), null);
-  assert.deepEqual(parseInstruction('  // comment'), null);
-  assert.deepEqual(parseInstruction('label1: label2: addi x1, x0, 1'), {
-    mnemonic: 'addi',
-    operands: ['x1', 'x0', '1'],
-  });
-  assert.deepEqual(parseInstruction('label  : addi x1, x0, 1'), {
-    mnemonic: 'addi',
-    operands: ['x1', 'x0', '1'],
-  });
-  assert.deepEqual(parseInstruction('outer: inner: nop'), { mnemonic: 'nop', operands: [] });
-  assert.deepEqual(parseInstruction('label:'), null);
-  assert.deepEqual(parseInstruction(''), null);
-  assert.deepEqual(parseInstruction('   '), null);
-  assert.deepEqual(parseInstruction('ADDI x1, x0, 1'), {
-    mnemonic: 'addi',
-    operands: ['x1', 'x0', '1'],
-  });
+  // Empty value text is still a definition; the caller rejects it as a non-integer.
+  assert.deepEqual(parseSymbolDefinition('value='), { symbol: 'value', valueText: '' });
+  assert.equal(parseSymbolDefinition('value'), null);
+  assert.equal(parseSymbolDefinition('=42'), null);
+  assert.equal(parseSymbolDefinition('1value=42'), null);
+  assert.equal(parseSymbolDefinition('value=42=43') !== null, true);
+  assert.equal(parseSymbolDefinition(''), null);
 });
