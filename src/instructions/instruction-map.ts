@@ -15,9 +15,53 @@
  */
 
 import * as canonical from '#instructions/canonical';
-import type { InstructionSignature } from '#instructions/operands';
 import * as pseudo from '#instructions/pseudo';
-import * as relocations from '#relocations';
+import * as relocations from '#instructions/relocation-types';
+
+export type InstructionSignature = {
+  readonly sourceSignature: readonly ('register' | 'number' | 'address')[];
+  readonly encoderSignature: readonly (
+    | { readonly type: 'constant'; readonly value: number }
+    | { readonly type: 'generatedLabel'; readonly sourceOperand: number }
+    | { readonly type: 'register'; readonly sourceOperand: number }
+    | { readonly type: 'number'; readonly sourceOperand: number; readonly relocationType?: number }
+    | {
+        readonly type: 'numberPart';
+        readonly sourceOperand: number;
+        readonly bits: readonly [number, number];
+        readonly signed: boolean;
+        readonly nonzero?: boolean;
+      }
+    | {
+        readonly type: 'address';
+        readonly sourceOperand: number;
+        readonly addressPart:
+          | 'base'
+          | 'offset'
+          | 'offsetHigh'
+          | 'offsetLow'
+          | 'branchOffsetHigh'
+          | 'branchOffsetLow'
+          | 'jumpOffset'
+          | 'cOffsetHiWord'
+          | 'cOffsetLoWord'
+          | 'cOffsetHiDouble'
+          | 'cOffsetLoDouble'
+          | 'cOffsetSpWord'
+          | 'cOffsetSpDouble'
+          | 'cOffsetSpWordHi'
+          | 'cOffsetSpWordLo'
+          | 'cOffsetSpDoubleHi'
+          | 'cOffsetSpDoubleLo'
+          | 'cStackAdjustHi'
+          | 'cStackAdjustLo'
+          | 'cBranchOffsetHigh'
+          | 'cBranchOffsetLow';
+        readonly relative: boolean;
+        readonly relocationType?: number;
+      }
+  )[];
+};
 
 // Exact signatures are authoritative for flat-supported mnemonics.
 // Unsupported entries use mechanical field-level metadata derived from encoder
@@ -29,7 +73,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
   Readonly<{
     readonly requires: readonly string[];
     readonly encode: (...args: number[]) => Uint8Array;
-    readonly instructionLength: number | ((rd: number, value: number | bigint) => number);
+    readonly instructionSize: number | ((rd: number, value: number | bigint) => number);
     readonly signatures: readonly InstructionSignature[];
   }>
 > = new Map([
@@ -38,7 +82,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['a'],
       encode: canonical.encodeLrD,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['register', 'register', 'number', 'number'] as const,
@@ -57,7 +101,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['a'],
       encode: canonical.encodeScD,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['register', 'register', 'register', 'number', 'number'] as const,
@@ -77,7 +121,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['a'],
       encode: canonical.encodeAmoswapD,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['register', 'register', 'register', 'number', 'number'] as const,
@@ -97,7 +141,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['a'],
       encode: canonical.encodeAmoaddD,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['register', 'register', 'register', 'number', 'number'] as const,
@@ -117,7 +161,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['a'],
       encode: canonical.encodeAmoxorD,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['register', 'register', 'register', 'number', 'number'] as const,
@@ -137,7 +181,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['a'],
       encode: canonical.encodeAmoandD,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['register', 'register', 'register', 'number', 'number'] as const,
@@ -157,7 +201,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['a'],
       encode: canonical.encodeAmoorD,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['register', 'register', 'register', 'number', 'number'] as const,
@@ -177,7 +221,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['a'],
       encode: canonical.encodeAmominD,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['register', 'register', 'register', 'number', 'number'] as const,
@@ -197,7 +241,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['a'],
       encode: canonical.encodeAmomaxD,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['register', 'register', 'register', 'number', 'number'] as const,
@@ -217,7 +261,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['a'],
       encode: canonical.encodeAmominuD,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['register', 'register', 'register', 'number', 'number'] as const,
@@ -237,7 +281,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['a'],
       encode: canonical.encodeAmomaxuD,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['register', 'register', 'register', 'number', 'number'] as const,
@@ -257,7 +301,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['c'],
       encode: canonical.encodeCLd,
-      instructionLength: 2,
+      instructionSize: 2,
       signatures: [
         {
           sourceSignature: ['register', 'register', 'number', 'number'] as const,
@@ -285,7 +329,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['c'],
       encode: canonical.encodeCSd,
-      instructionLength: 2,
+      instructionSize: 2,
       signatures: [
         {
           sourceSignature: ['register', 'register', 'number', 'number'] as const,
@@ -313,7 +357,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['c'],
       encode: canonical.encodeCAddiw,
-      instructionLength: 2,
+      instructionSize: 2,
       signatures: [
         {
           sourceSignature: ['register', 'number', 'number'] as const,
@@ -349,7 +393,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['c'],
       encode: canonical.encodeCSrli,
-      instructionLength: 2,
+      instructionSize: 2,
       signatures: [
         {
           sourceSignature: ['register', 'number', 'number'] as const,
@@ -385,7 +429,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['c'],
       encode: canonical.encodeCSrai,
-      instructionLength: 2,
+      instructionSize: 2,
       signatures: [
         {
           sourceSignature: ['register', 'number', 'number'] as const,
@@ -421,7 +465,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['c'],
       encode: canonical.encodeCSubw,
-      instructionLength: 2,
+      instructionSize: 2,
       signatures: [
         {
           sourceSignature: ['register', 'register'] as const,
@@ -438,7 +482,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['c'],
       encode: canonical.encodeCAddw,
-      instructionLength: 2,
+      instructionSize: 2,
       signatures: [
         {
           sourceSignature: ['register', 'register'] as const,
@@ -455,7 +499,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['c'],
       encode: canonical.encodeCSlli,
-      instructionLength: 2,
+      instructionSize: 2,
       signatures: [
         {
           sourceSignature: ['register', 'number', 'number'] as const,
@@ -491,7 +535,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['c'],
       encode: canonical.encodeCLdsp,
-      instructionLength: 2,
+      instructionSize: 2,
       signatures: [
         {
           sourceSignature: ['register', 'number', 'number'] as const,
@@ -527,7 +571,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['c'],
       encode: canonical.encodeCSdsp,
-      instructionLength: 2,
+      instructionSize: 2,
       signatures: [
         {
           sourceSignature: ['number', 'number'] as const,
@@ -551,7 +595,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['d'],
       encode: canonical.encodeFcvtLD,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['register', 'register', 'number'] as const,
@@ -569,7 +613,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['d'],
       encode: canonical.encodeFcvtLuD,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['register', 'register', 'number'] as const,
@@ -587,7 +631,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['d'],
       encode: canonical.encodeFmvXD,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['register', 'register'] as const,
@@ -604,7 +648,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['d'],
       encode: canonical.encodeFcvtDL,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['register', 'register', 'number'] as const,
@@ -622,7 +666,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['d'],
       encode: canonical.encodeFcvtDLu,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['register', 'register', 'number'] as const,
@@ -640,7 +684,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['d'],
       encode: canonical.encodeFmvDX,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['register', 'register'] as const,
@@ -657,7 +701,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['f'],
       encode: canonical.encodeFcvtLS,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['register', 'register', 'number'] as const,
@@ -675,7 +719,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['f'],
       encode: canonical.encodeFcvtLuS,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['register', 'register', 'number'] as const,
@@ -693,7 +737,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['f'],
       encode: canonical.encodeFcvtSL,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['register', 'register', 'number'] as const,
@@ -711,7 +755,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['f'],
       encode: canonical.encodeFcvtSLu,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['register', 'register', 'number'] as const,
@@ -729,7 +773,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['h'],
       encode: canonical.encodeHlvWu,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['register', 'register'] as const,
@@ -746,7 +790,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['h'],
       encode: canonical.encodeHlvD,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['register', 'register'] as const,
@@ -763,7 +807,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['h'],
       encode: canonical.encodeHsvD,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['register', 'register'] as const,
@@ -780,7 +824,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['i'],
       encode: canonical.encodeLwu,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['register', 'address'] as const,
@@ -798,7 +842,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['i'],
       encode: canonical.encodeLd,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['register', 'address'] as const,
@@ -816,7 +860,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['i'],
       encode: canonical.encodeSd,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['register', 'address'] as const,
@@ -835,7 +879,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['i'],
       encode: canonical.encodeSlli,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['register', 'register', 'number'] as const,
@@ -853,7 +897,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['i'],
       encode: canonical.encodeSrli,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['register', 'register', 'number'] as const,
@@ -871,7 +915,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['i'],
       encode: canonical.encodeSrai,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['register', 'register', 'number'] as const,
@@ -889,7 +933,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['i'],
       encode: canonical.encodeAddiw,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['register', 'register', 'number'] as const,
@@ -907,7 +951,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['i'],
       encode: canonical.encodeSlliw,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['register', 'register', 'number'] as const,
@@ -925,7 +969,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['i'],
       encode: canonical.encodeSrliw,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['register', 'register', 'number'] as const,
@@ -943,7 +987,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['i'],
       encode: canonical.encodeSraiw,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['register', 'register', 'number'] as const,
@@ -961,7 +1005,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['i'],
       encode: canonical.encodeAddw,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['register', 'register', 'register'] as const,
@@ -979,7 +1023,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['i'],
       encode: canonical.encodeSubw,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['register', 'register', 'register'] as const,
@@ -997,7 +1041,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['i'],
       encode: canonical.encodeSllw,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['register', 'register', 'register'] as const,
@@ -1015,7 +1059,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['i'],
       encode: canonical.encodeSrlw,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['register', 'register', 'register'] as const,
@@ -1033,7 +1077,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['i'],
       encode: canonical.encodeSraw,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['register', 'register', 'register'] as const,
@@ -1051,7 +1095,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['m'],
       encode: canonical.encodeMulw,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['register', 'register', 'register'] as const,
@@ -1069,7 +1113,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['m'],
       encode: canonical.encodeDivw,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['register', 'register', 'register'] as const,
@@ -1087,7 +1131,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['m'],
       encode: canonical.encodeDivuw,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['register', 'register', 'register'] as const,
@@ -1105,7 +1149,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['m'],
       encode: canonical.encodeRemw,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['register', 'register', 'register'] as const,
@@ -1123,7 +1167,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['m'],
       encode: canonical.encodeRemuw,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['register', 'register', 'register'] as const,
@@ -1141,7 +1185,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['q'],
       encode: canonical.encodeFcvtLQ,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['register', 'register', 'number'] as const,
@@ -1159,7 +1203,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['q'],
       encode: canonical.encodeFcvtLuQ,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['register', 'register', 'number'] as const,
@@ -1177,7 +1221,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['q'],
       encode: canonical.encodeFcvtQL,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['register', 'register', 'number'] as const,
@@ -1195,7 +1239,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['q'],
       encode: canonical.encodeFcvtQLu,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['register', 'register', 'number'] as const,
@@ -1213,7 +1257,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['q'],
       encode: canonical.encodeFmvhXQ,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['register', 'register'] as const,
@@ -1230,7 +1274,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['q'],
       encode: canonical.encodeFmvpQX,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['register', 'register', 'register'] as const,
@@ -1248,7 +1292,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['zacas'],
       encode: canonical.encodeAmocasQ,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['register', 'register', 'register', 'number', 'number'] as const,
@@ -1268,7 +1312,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['zba'],
       encode: canonical.encodeAddUw,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['register', 'register', 'register'] as const,
@@ -1286,7 +1330,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['zba'],
       encode: canonical.encodeSh1addUw,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['register', 'register', 'register'] as const,
@@ -1304,7 +1348,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['zba'],
       encode: canonical.encodeSh2addUw,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['register', 'register', 'register'] as const,
@@ -1322,7 +1366,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['zba'],
       encode: canonical.encodeSh3addUw,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['register', 'register', 'register'] as const,
@@ -1340,7 +1384,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['zba'],
       encode: canonical.encodeSlliUw,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['register', 'register', 'number'] as const,
@@ -1358,7 +1402,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['zbb'],
       encode: canonical.encodeClzw,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['register', 'register'] as const,
@@ -1375,7 +1419,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['zbb'],
       encode: canonical.encodeCtzw,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['register', 'register'] as const,
@@ -1392,7 +1436,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['zbb'],
       encode: canonical.encodeCpopw,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['register', 'register'] as const,
@@ -1409,7 +1453,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['zbb'],
       encode: canonical.encodeRolw,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['register', 'register', 'register'] as const,
@@ -1427,7 +1471,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['zbb'],
       encode: canonical.encodeRorw,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['register', 'register', 'register'] as const,
@@ -1445,7 +1489,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['zbb'],
       encode: canonical.encodeRoriw,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['register', 'register', 'number'] as const,
@@ -1463,7 +1507,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['zbb'],
       encode: canonical.encodeRori,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['register', 'register', 'number'] as const,
@@ -1481,7 +1525,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['zbb'],
       encode: canonical.encodeRev8,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['register', 'register'] as const,
@@ -1498,7 +1542,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['zbkb'],
       encode: canonical.encodePackw,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['register', 'register', 'register'] as const,
@@ -1516,7 +1560,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['zbs'],
       encode: canonical.encodeBclri,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['register', 'register', 'number'] as const,
@@ -1534,7 +1578,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['zbs'],
       encode: canonical.encodeBexti,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['register', 'register', 'number'] as const,
@@ -1552,7 +1596,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['zbs'],
       encode: canonical.encodeBinvi,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['register', 'register', 'number'] as const,
@@ -1570,7 +1614,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['zbs'],
       encode: canonical.encodeBseti,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['register', 'register', 'number'] as const,
@@ -1588,7 +1632,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['zcb'],
       encode: canonical.encodeCZextW,
-      instructionLength: 2,
+      instructionSize: 2,
       signatures: [
         {
           sourceSignature: ['register'] as const,
@@ -1602,7 +1646,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['zfh'],
       encode: canonical.encodeFcvtLH,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['register', 'register', 'number'] as const,
@@ -1620,7 +1664,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['zfh'],
       encode: canonical.encodeFcvtLuH,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['register', 'register', 'number'] as const,
@@ -1638,7 +1682,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['zfh'],
       encode: canonical.encodeFcvtHL,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['register', 'register', 'number'] as const,
@@ -1656,7 +1700,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['zfh'],
       encode: canonical.encodeFcvtHLu,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['register', 'register', 'number'] as const,
@@ -1674,7 +1718,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['zknd'],
       encode: canonical.encodeAes64dsm,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['register', 'register', 'register'] as const,
@@ -1692,7 +1736,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['zknd'],
       encode: canonical.encodeAes64ds,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['register', 'register', 'register'] as const,
@@ -1710,7 +1754,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['zknd'],
       encode: canonical.encodeAes64ks1i,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['register', 'register', 'number'] as const,
@@ -1728,7 +1772,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['zknd'],
       encode: canonical.encodeAes64im,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['register', 'register'] as const,
@@ -1745,7 +1789,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['zknd'],
       encode: canonical.encodeAes64ks2,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['register', 'register', 'register'] as const,
@@ -1763,7 +1807,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['zkne'],
       encode: canonical.encodeAes64esm,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['register', 'register', 'register'] as const,
@@ -1781,7 +1825,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['zkne'],
       encode: canonical.encodeAes64es,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['register', 'register', 'register'] as const,
@@ -1799,7 +1843,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['zknh'],
       encode: canonical.encodeSha512sum0,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['register', 'register'] as const,
@@ -1816,7 +1860,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['zknh'],
       encode: canonical.encodeSha512sum1,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['register', 'register'] as const,
@@ -1833,7 +1877,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['zknh'],
       encode: canonical.encodeSha512sig0,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['register', 'register'] as const,
@@ -1850,7 +1894,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['zknh'],
       encode: canonical.encodeSha512sig1,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['register', 'register'] as const,
@@ -1867,7 +1911,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['a'],
       encode: canonical.encodeLrW,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['register', 'register', 'number', 'number'] as const,
@@ -1886,7 +1930,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['a'],
       encode: canonical.encodeScW,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['register', 'register', 'register', 'number', 'number'] as const,
@@ -1906,7 +1950,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['a'],
       encode: canonical.encodeAmoswapW,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['register', 'register', 'register', 'number', 'number'] as const,
@@ -1926,7 +1970,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['a'],
       encode: canonical.encodeAmoaddW,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['register', 'register', 'register', 'number', 'number'] as const,
@@ -1946,7 +1990,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['a'],
       encode: canonical.encodeAmoxorW,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['register', 'register', 'register', 'number', 'number'] as const,
@@ -1966,7 +2010,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['a'],
       encode: canonical.encodeAmoandW,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['register', 'register', 'register', 'number', 'number'] as const,
@@ -1986,7 +2030,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['a'],
       encode: canonical.encodeAmoorW,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['register', 'register', 'register', 'number', 'number'] as const,
@@ -2006,7 +2050,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['a'],
       encode: canonical.encodeAmominW,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['register', 'register', 'register', 'number', 'number'] as const,
@@ -2026,7 +2070,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['a'],
       encode: canonical.encodeAmomaxW,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['register', 'register', 'register', 'number', 'number'] as const,
@@ -2046,7 +2090,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['a'],
       encode: canonical.encodeAmominuW,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['register', 'register', 'register', 'number', 'number'] as const,
@@ -2066,7 +2110,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['a'],
       encode: canonical.encodeAmomaxuW,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['register', 'register', 'register', 'number', 'number'] as const,
@@ -2086,7 +2130,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['c'],
       encode: canonical.encodeCAddi4spn,
-      instructionLength: 2,
+      instructionSize: 2,
       signatures: [
         {
           sourceSignature: ['register', 'number'] as const,
@@ -2109,7 +2153,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['c'],
       encode: canonical.encodeCLw,
-      instructionLength: 2,
+      instructionSize: 2,
       signatures: [
         {
           sourceSignature: ['register', 'register', 'number', 'number'] as const,
@@ -2137,7 +2181,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['c'],
       encode: canonical.encodeCSw,
-      instructionLength: 2,
+      instructionSize: 2,
       signatures: [
         {
           sourceSignature: ['register', 'register', 'number', 'number'] as const,
@@ -2165,7 +2209,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['c'],
       encode: canonical.encodeCNop,
-      instructionLength: 2,
+      instructionSize: 2,
       signatures: [
         {
           sourceSignature: [] as const,
@@ -2189,7 +2233,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['c'],
       encode: canonical.encodeCAddi,
-      instructionLength: 2,
+      instructionSize: 2,
       signatures: [
         {
           sourceSignature: ['register', 'number', 'number'] as const,
@@ -2225,7 +2269,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['c'],
       encode: canonical.encodeCLi,
-      instructionLength: 2,
+      instructionSize: 2,
       signatures: [
         {
           sourceSignature: ['register', 'number', 'number'] as const,
@@ -2261,7 +2305,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['c'],
       encode: canonical.encodeCAddi16sp,
-      instructionLength: 2,
+      instructionSize: 2,
       signatures: [
         {
           sourceSignature: ['number', 'number'] as const,
@@ -2285,7 +2329,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['c'],
       encode: canonical.encodeCLui,
-      instructionLength: 2,
+      instructionSize: 2,
       signatures: [
         {
           sourceSignature: ['register', 'number', 'number'] as const,
@@ -2323,7 +2367,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['c'],
       encode: canonical.encodeCAndi,
-      instructionLength: 2,
+      instructionSize: 2,
       signatures: [
         {
           sourceSignature: ['register', 'number', 'number'] as const,
@@ -2359,7 +2403,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['c'],
       encode: canonical.encodeCSub,
-      instructionLength: 2,
+      instructionSize: 2,
       signatures: [
         {
           sourceSignature: ['register', 'register'] as const,
@@ -2376,7 +2420,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['c'],
       encode: canonical.encodeCXor,
-      instructionLength: 2,
+      instructionSize: 2,
       signatures: [
         {
           sourceSignature: ['register', 'register'] as const,
@@ -2393,7 +2437,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['c'],
       encode: canonical.encodeCOr,
-      instructionLength: 2,
+      instructionSize: 2,
       signatures: [
         {
           sourceSignature: ['register', 'register'] as const,
@@ -2410,7 +2454,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['c'],
       encode: canonical.encodeCAnd,
-      instructionLength: 2,
+      instructionSize: 2,
       signatures: [
         {
           sourceSignature: ['register', 'register'] as const,
@@ -2427,7 +2471,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['c'],
       encode: canonical.encodeCJ,
-      instructionLength: 2,
+      instructionSize: 2,
       signatures: [
         {
           sourceSignature: ['number'] as const,
@@ -2441,7 +2485,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['c'],
       encode: canonical.encodeCBeqz,
-      instructionLength: 2,
+      instructionSize: 2,
       signatures: [
         {
           sourceSignature: ['register', 'number', 'number'] as const,
@@ -2468,7 +2512,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['c'],
       encode: canonical.encodeCBnez,
-      instructionLength: 2,
+      instructionSize: 2,
       signatures: [
         {
           sourceSignature: ['register', 'number', 'number'] as const,
@@ -2495,7 +2539,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['c'],
       encode: canonical.encodeCLwsp,
-      instructionLength: 2,
+      instructionSize: 2,
       signatures: [
         {
           sourceSignature: ['register', 'number', 'number'] as const,
@@ -2521,7 +2565,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['c'],
       encode: canonical.encodeCJr,
-      instructionLength: 2,
+      instructionSize: 2,
       signatures: [
         {
           sourceSignature: ['register'] as const,
@@ -2535,7 +2579,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['c'],
       encode: canonical.encodeCMv,
-      instructionLength: 2,
+      instructionSize: 2,
       signatures: [
         {
           sourceSignature: ['register', 'number'] as const,
@@ -2552,7 +2596,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['c'],
       encode: canonical.encodeCEbreak,
-      instructionLength: 2,
+      instructionSize: 2,
       signatures: [{ sourceSignature: [] as const, encoderSignature: [] as const }],
     },
   ],
@@ -2561,7 +2605,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['c'],
       encode: canonical.encodeCJalr,
-      instructionLength: 2,
+      instructionSize: 2,
       signatures: [
         {
           sourceSignature: ['register'] as const,
@@ -2575,7 +2619,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['c'],
       encode: canonical.encodeCAdd,
-      instructionLength: 2,
+      instructionSize: 2,
       signatures: [
         {
           sourceSignature: ['register', 'number'] as const,
@@ -2592,7 +2636,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['c'],
       encode: canonical.encodeCSwsp,
-      instructionLength: 2,
+      instructionSize: 2,
       signatures: [
         {
           sourceSignature: ['number', 'number'] as const,
@@ -2616,7 +2660,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['d', 'c'],
       encode: canonical.encodeCFld,
-      instructionLength: 2,
+      instructionSize: 2,
       signatures: [
         {
           sourceSignature: ['register', 'register', 'number', 'number'] as const,
@@ -2644,7 +2688,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['d', 'c'],
       encode: canonical.encodeCFsd,
-      instructionLength: 2,
+      instructionSize: 2,
       signatures: [
         {
           sourceSignature: ['register', 'register', 'number', 'number'] as const,
@@ -2673,7 +2717,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['d', 'c'],
       encode: canonical.encodeCFldsp,
-      instructionLength: 2,
+      instructionSize: 2,
       signatures: [
         {
           sourceSignature: ['register', 'number', 'number'] as const,
@@ -2709,7 +2753,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['d', 'c'],
       encode: canonical.encodeCFsdsp,
-      instructionLength: 2,
+      instructionSize: 2,
       signatures: [
         {
           sourceSignature: ['number', 'number'] as const,
@@ -2733,7 +2777,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['d'],
       encode: canonical.encodeFld,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['register', 'register', 'number'] as const,
@@ -2751,7 +2795,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['d'],
       encode: canonical.encodeFsd,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['number', 'register', 'register', 'number'] as const,
@@ -2770,7 +2814,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['d'],
       encode: canonical.encodeFmaddD,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['register', 'register', 'register', 'register', 'number'] as const,
@@ -2790,7 +2834,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['d'],
       encode: canonical.encodeFmsubD,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['register', 'register', 'register', 'register', 'number'] as const,
@@ -2810,7 +2854,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['d'],
       encode: canonical.encodeFnmsubD,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['register', 'register', 'register', 'register', 'number'] as const,
@@ -2830,7 +2874,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['d'],
       encode: canonical.encodeFnmaddD,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['register', 'register', 'register', 'register', 'number'] as const,
@@ -2850,7 +2894,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['d'],
       encode: canonical.encodeFaddD,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['register', 'register', 'register', 'number'] as const,
@@ -2869,7 +2913,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['d'],
       encode: canonical.encodeFsubD,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['register', 'register', 'register', 'number'] as const,
@@ -2888,7 +2932,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['d'],
       encode: canonical.encodeFmulD,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['register', 'register', 'register', 'number'] as const,
@@ -2907,7 +2951,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['d'],
       encode: canonical.encodeFdivD,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['register', 'register', 'register', 'number'] as const,
@@ -2926,7 +2970,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['d'],
       encode: canonical.encodeFsqrtD,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['register', 'register', 'number'] as const,
@@ -2944,7 +2988,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['d'],
       encode: canonical.encodeFsgnjD,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['register', 'register', 'register'] as const,
@@ -2962,7 +3006,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['d'],
       encode: canonical.encodeFsgnjnD,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['register', 'register', 'register'] as const,
@@ -2980,7 +3024,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['d'],
       encode: canonical.encodeFsgnjxD,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['register', 'register', 'register'] as const,
@@ -2998,7 +3042,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['d'],
       encode: canonical.encodeFminD,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['register', 'register', 'register'] as const,
@@ -3016,7 +3060,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['d'],
       encode: canonical.encodeFmaxD,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['register', 'register', 'register'] as const,
@@ -3034,7 +3078,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['d'],
       encode: canonical.encodeFcvtSD,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['register', 'register', 'number'] as const,
@@ -3052,7 +3096,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['d'],
       encode: canonical.encodeFcvtDS,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['register', 'register', 'number'] as const,
@@ -3070,7 +3114,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['d'],
       encode: canonical.encodeFeqD,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['register', 'register', 'register'] as const,
@@ -3088,7 +3132,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['d'],
       encode: canonical.encodeFltD,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['register', 'register', 'register'] as const,
@@ -3106,7 +3150,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['d'],
       encode: canonical.encodeFleD,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['register', 'register', 'register'] as const,
@@ -3124,7 +3168,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['d'],
       encode: canonical.encodeFclassD,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['register', 'register'] as const,
@@ -3141,7 +3185,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['d'],
       encode: canonical.encodeFcvtWD,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['register', 'register', 'number'] as const,
@@ -3159,7 +3203,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['d'],
       encode: canonical.encodeFcvtWuD,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['register', 'register', 'number'] as const,
@@ -3177,7 +3221,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['d'],
       encode: canonical.encodeFcvtDW,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['register', 'register', 'number'] as const,
@@ -3195,7 +3239,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['d'],
       encode: canonical.encodeFcvtDWu,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['register', 'register', 'number'] as const,
@@ -3213,7 +3257,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['d', 'zfa'],
       encode: canonical.encodeFliD,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['register', 'register'] as const,
@@ -3230,7 +3274,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['d', 'zfa'],
       encode: canonical.encodeFminmD,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['register', 'register', 'register'] as const,
@@ -3248,7 +3292,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['d', 'zfa'],
       encode: canonical.encodeFmaxmD,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['register', 'register', 'register'] as const,
@@ -3266,7 +3310,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['d', 'zfa'],
       encode: canonical.encodeFroundD,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['register', 'register', 'number'] as const,
@@ -3284,7 +3328,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['d', 'zfa'],
       encode: canonical.encodeFroundnxD,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['register', 'register', 'number'] as const,
@@ -3302,7 +3346,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['d', 'zfa'],
       encode: canonical.encodeFcvtmodWD,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['register', 'register'] as const,
@@ -3319,7 +3363,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['d', 'zfa'],
       encode: canonical.encodeFleqD,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['register', 'register', 'register'] as const,
@@ -3337,7 +3381,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['d', 'zfa'],
       encode: canonical.encodeFltqD,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['register', 'register', 'register'] as const,
@@ -3355,7 +3399,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['d', 'zfhmin'],
       encode: canonical.encodeFcvtDH,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['register', 'register', 'number'] as const,
@@ -3373,7 +3417,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['d', 'zfhmin'],
       encode: canonical.encodeFcvtHD,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['register', 'register', 'number'] as const,
@@ -3391,7 +3435,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['f'],
       encode: canonical.encodeFlw,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['register', 'register', 'number'] as const,
@@ -3409,7 +3453,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['f'],
       encode: canonical.encodeFsw,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['number', 'register', 'register', 'number'] as const,
@@ -3428,7 +3472,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['f'],
       encode: canonical.encodeFmaddS,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['register', 'register', 'register', 'register', 'number'] as const,
@@ -3448,7 +3492,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['f'],
       encode: canonical.encodeFmsubS,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['register', 'register', 'register', 'register', 'number'] as const,
@@ -3468,7 +3512,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['f'],
       encode: canonical.encodeFnmsubS,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['register', 'register', 'register', 'register', 'number'] as const,
@@ -3488,7 +3532,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['f'],
       encode: canonical.encodeFnmaddS,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['register', 'register', 'register', 'register', 'number'] as const,
@@ -3508,7 +3552,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['f'],
       encode: canonical.encodeFaddS,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['register', 'register', 'register', 'number'] as const,
@@ -3527,7 +3571,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['f'],
       encode: canonical.encodeFsubS,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['register', 'register', 'register', 'number'] as const,
@@ -3546,7 +3590,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['f'],
       encode: canonical.encodeFmulS,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['register', 'register', 'register', 'number'] as const,
@@ -3565,7 +3609,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['f'],
       encode: canonical.encodeFdivS,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['register', 'register', 'register', 'number'] as const,
@@ -3584,7 +3628,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['f'],
       encode: canonical.encodeFsqrtS,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['register', 'register', 'number'] as const,
@@ -3602,7 +3646,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['f'],
       encode: canonical.encodeFsgnjS,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['register', 'register', 'register'] as const,
@@ -3620,7 +3664,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['f'],
       encode: canonical.encodeFsgnjnS,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['register', 'register', 'register'] as const,
@@ -3638,7 +3682,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['f'],
       encode: canonical.encodeFsgnjxS,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['register', 'register', 'register'] as const,
@@ -3656,7 +3700,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['f'],
       encode: canonical.encodeFminS,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['register', 'register', 'register'] as const,
@@ -3674,7 +3718,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['f'],
       encode: canonical.encodeFmaxS,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['register', 'register', 'register'] as const,
@@ -3692,7 +3736,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['f'],
       encode: canonical.encodeFcvtWS,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['register', 'register', 'number'] as const,
@@ -3710,7 +3754,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['f'],
       encode: canonical.encodeFcvtWuS,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['register', 'register', 'number'] as const,
@@ -3728,7 +3772,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['f'],
       encode: canonical.encodeFmvXW,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['register', 'register'] as const,
@@ -3745,7 +3789,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['f'],
       encode: canonical.encodeFeqS,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['register', 'register', 'register'] as const,
@@ -3763,7 +3807,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['f'],
       encode: canonical.encodeFltS,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['register', 'register', 'register'] as const,
@@ -3781,7 +3825,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['f'],
       encode: canonical.encodeFleS,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['register', 'register', 'register'] as const,
@@ -3799,7 +3843,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['f'],
       encode: canonical.encodeFclassS,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['register', 'register'] as const,
@@ -3816,7 +3860,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['f'],
       encode: canonical.encodeFcvtSW,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['register', 'register', 'number'] as const,
@@ -3834,7 +3878,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['f'],
       encode: canonical.encodeFcvtSWu,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['register', 'register', 'number'] as const,
@@ -3852,7 +3896,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['f'],
       encode: canonical.encodeFmvWX,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['register', 'register'] as const,
@@ -3869,7 +3913,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['f', 'zfa'],
       encode: canonical.encodeFliS,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['register', 'register'] as const,
@@ -3886,7 +3930,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['f', 'zfa'],
       encode: canonical.encodeFminmS,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['register', 'register', 'register'] as const,
@@ -3904,7 +3948,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['f', 'zfa'],
       encode: canonical.encodeFmaxmS,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['register', 'register', 'register'] as const,
@@ -3922,7 +3966,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['f', 'zfa'],
       encode: canonical.encodeFroundS,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['register', 'register', 'number'] as const,
@@ -3940,7 +3984,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['f', 'zfa'],
       encode: canonical.encodeFroundnxS,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['register', 'register', 'number'] as const,
@@ -3958,7 +4002,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['f', 'zfa'],
       encode: canonical.encodeFleqS,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['register', 'register', 'register'] as const,
@@ -3976,7 +4020,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['f', 'zfa'],
       encode: canonical.encodeFltqS,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['register', 'register', 'register'] as const,
@@ -3994,7 +4038,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['h'],
       encode: canonical.encodeHfenceVvma,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['register', 'register'] as const,
@@ -4011,7 +4055,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['h'],
       encode: canonical.encodeHfenceGvma,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['register', 'register'] as const,
@@ -4028,7 +4072,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['h'],
       encode: canonical.encodeHlvB,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['register', 'register'] as const,
@@ -4045,7 +4089,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['h'],
       encode: canonical.encodeHlvBu,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['register', 'register'] as const,
@@ -4062,7 +4106,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['h'],
       encode: canonical.encodeHlvH,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['register', 'register'] as const,
@@ -4079,7 +4123,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['h'],
       encode: canonical.encodeHlvHu,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['register', 'register'] as const,
@@ -4096,7 +4140,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['h'],
       encode: canonical.encodeHlvxHu,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['register', 'register'] as const,
@@ -4113,7 +4157,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['h'],
       encode: canonical.encodeHlvW,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['register', 'register'] as const,
@@ -4130,7 +4174,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['h'],
       encode: canonical.encodeHlvxWu,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['register', 'register'] as const,
@@ -4147,7 +4191,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['h'],
       encode: canonical.encodeHsvB,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['register', 'register'] as const,
@@ -4164,7 +4208,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['h'],
       encode: canonical.encodeHsvH,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['register', 'register'] as const,
@@ -4181,7 +4225,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['h'],
       encode: canonical.encodeHsvW,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['register', 'register'] as const,
@@ -4198,7 +4242,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['i'],
       encode: canonical.encodeLui,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['register', 'number'] as const,
@@ -4215,7 +4259,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['i'],
       encode: canonical.encodeAuipc,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['register', 'number'] as const,
@@ -4232,7 +4276,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['i'],
       encode: canonical.encodeJal,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['address'] as const,
@@ -4256,7 +4300,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['i'],
       encode: canonical.encodeJalr,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['register'] as const,
@@ -4290,7 +4334,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['i'],
       encode: canonical.encodeBeq,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['register', 'register', 'address'] as const,
@@ -4309,7 +4353,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['i'],
       encode: canonical.encodeBne,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['register', 'register', 'address'] as const,
@@ -4328,7 +4372,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['i'],
       encode: canonical.encodeBlt,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['register', 'register', 'address'] as const,
@@ -4347,7 +4391,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['i'],
       encode: canonical.encodeBge,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['register', 'register', 'address'] as const,
@@ -4366,7 +4410,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['i'],
       encode: canonical.encodeBltu,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['register', 'register', 'address'] as const,
@@ -4385,7 +4429,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['i'],
       encode: canonical.encodeBgeu,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['register', 'register', 'address'] as const,
@@ -4404,7 +4448,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['i'],
       encode: canonical.encodeLb,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['register', 'address'] as const,
@@ -4422,7 +4466,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['i'],
       encode: canonical.encodeLh,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['register', 'address'] as const,
@@ -4440,7 +4484,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['i'],
       encode: canonical.encodeLw,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['register', 'address'] as const,
@@ -4458,7 +4502,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['i'],
       encode: canonical.encodeLbu,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['register', 'address'] as const,
@@ -4476,7 +4520,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['i'],
       encode: canonical.encodeLhu,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['register', 'address'] as const,
@@ -4494,7 +4538,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['i'],
       encode: canonical.encodeSb,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['register', 'address'] as const,
@@ -4513,7 +4557,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['i'],
       encode: canonical.encodeSh,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['register', 'address'] as const,
@@ -4532,7 +4576,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['i'],
       encode: canonical.encodeSw,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['register', 'address'] as const,
@@ -4551,7 +4595,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['i'],
       encode: canonical.encodeAddi,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['register', 'register', 'number'] as const,
@@ -4569,7 +4613,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['i'],
       encode: canonical.encodeSlti,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['register', 'register', 'number'] as const,
@@ -4587,7 +4631,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['i'],
       encode: canonical.encodeSltiu,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['register', 'register', 'number'] as const,
@@ -4605,7 +4649,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['i'],
       encode: canonical.encodeXori,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['register', 'register', 'number'] as const,
@@ -4623,7 +4667,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['i'],
       encode: canonical.encodeOri,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['register', 'register', 'number'] as const,
@@ -4641,7 +4685,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['i'],
       encode: canonical.encodeAndi,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['register', 'register', 'number'] as const,
@@ -4659,7 +4703,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['i'],
       encode: canonical.encodeAdd,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['register', 'register', 'register'] as const,
@@ -4677,7 +4721,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['i'],
       encode: canonical.encodeSub,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['register', 'register', 'register'] as const,
@@ -4695,7 +4739,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['i'],
       encode: canonical.encodeSll,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['register', 'register', 'register'] as const,
@@ -4713,7 +4757,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['i'],
       encode: canonical.encodeSlt,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['register', 'register', 'register'] as const,
@@ -4731,7 +4775,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['i'],
       encode: canonical.encodeSltu,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['register', 'register', 'register'] as const,
@@ -4749,7 +4793,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['i'],
       encode: canonical.encodeXor,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['register', 'register', 'register'] as const,
@@ -4767,7 +4811,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['i'],
       encode: canonical.encodeSrl,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['register', 'register', 'register'] as const,
@@ -4785,7 +4829,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['i'],
       encode: canonical.encodeSra,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['register', 'register', 'register'] as const,
@@ -4803,7 +4847,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['i'],
       encode: canonical.encodeOr,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['register', 'register', 'register'] as const,
@@ -4821,7 +4865,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['i'],
       encode: canonical.encodeAnd,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['register', 'register', 'register'] as const,
@@ -4839,7 +4883,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['i'],
       encode: canonical.encodeFence,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: [] as const,
@@ -4859,7 +4903,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['i'],
       encode: canonical.encodeEcall,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [{ sourceSignature: [] as const, encoderSignature: [] as const }],
     },
   ],
@@ -4868,7 +4912,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['i'],
       encode: canonical.encodeEbreak,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [{ sourceSignature: [] as const, encoderSignature: [] as const }],
     },
   ],
@@ -4877,7 +4921,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['m'],
       encode: canonical.encodeMul,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['register', 'register', 'register'] as const,
@@ -4895,7 +4939,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['m'],
       encode: canonical.encodeMulh,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['register', 'register', 'register'] as const,
@@ -4913,7 +4957,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['m'],
       encode: canonical.encodeMulhsu,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['register', 'register', 'register'] as const,
@@ -4931,7 +4975,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['m'],
       encode: canonical.encodeMulhu,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['register', 'register', 'register'] as const,
@@ -4949,7 +4993,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['m'],
       encode: canonical.encodeDiv,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['register', 'register', 'register'] as const,
@@ -4967,7 +5011,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['m'],
       encode: canonical.encodeDivu,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['register', 'register', 'register'] as const,
@@ -4985,7 +5029,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['m'],
       encode: canonical.encodeRem,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['register', 'register', 'register'] as const,
@@ -5003,7 +5047,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['m'],
       encode: canonical.encodeRemu,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['register', 'register', 'register'] as const,
@@ -5021,7 +5065,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['q'],
       encode: canonical.encodeFlq,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['register', 'register', 'number'] as const,
@@ -5039,7 +5083,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['q'],
       encode: canonical.encodeFsq,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['number', 'register', 'register', 'number'] as const,
@@ -5058,7 +5102,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['q'],
       encode: canonical.encodeFmaddQ,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['register', 'register', 'register', 'register', 'number'] as const,
@@ -5078,7 +5122,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['q'],
       encode: canonical.encodeFmsubQ,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['register', 'register', 'register', 'register', 'number'] as const,
@@ -5098,7 +5142,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['q'],
       encode: canonical.encodeFnmsubQ,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['register', 'register', 'register', 'register', 'number'] as const,
@@ -5118,7 +5162,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['q'],
       encode: canonical.encodeFnmaddQ,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['register', 'register', 'register', 'register', 'number'] as const,
@@ -5138,7 +5182,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['q'],
       encode: canonical.encodeFaddQ,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['register', 'register', 'register', 'number'] as const,
@@ -5157,7 +5201,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['q'],
       encode: canonical.encodeFsubQ,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['register', 'register', 'register', 'number'] as const,
@@ -5176,7 +5220,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['q'],
       encode: canonical.encodeFmulQ,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['register', 'register', 'register', 'number'] as const,
@@ -5195,7 +5239,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['q'],
       encode: canonical.encodeFdivQ,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['register', 'register', 'register', 'number'] as const,
@@ -5214,7 +5258,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['q'],
       encode: canonical.encodeFsqrtQ,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['register', 'register', 'number'] as const,
@@ -5232,7 +5276,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['q'],
       encode: canonical.encodeFsgnjQ,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['register', 'register', 'register'] as const,
@@ -5250,7 +5294,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['q'],
       encode: canonical.encodeFsgnjnQ,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['register', 'register', 'register'] as const,
@@ -5268,7 +5312,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['q'],
       encode: canonical.encodeFsgnjxQ,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['register', 'register', 'register'] as const,
@@ -5286,7 +5330,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['q'],
       encode: canonical.encodeFminQ,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['register', 'register', 'register'] as const,
@@ -5304,7 +5348,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['q'],
       encode: canonical.encodeFmaxQ,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['register', 'register', 'register'] as const,
@@ -5322,7 +5366,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['q'],
       encode: canonical.encodeFcvtSQ,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['register', 'register', 'number'] as const,
@@ -5340,7 +5384,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['q'],
       encode: canonical.encodeFcvtQS,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['register', 'register', 'number'] as const,
@@ -5358,7 +5402,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['q'],
       encode: canonical.encodeFcvtDQ,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['register', 'register', 'number'] as const,
@@ -5376,7 +5420,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['q'],
       encode: canonical.encodeFcvtQD,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['register', 'register', 'number'] as const,
@@ -5394,7 +5438,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['q'],
       encode: canonical.encodeFeqQ,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['register', 'register', 'register'] as const,
@@ -5412,7 +5456,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['q'],
       encode: canonical.encodeFltQ,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['register', 'register', 'register'] as const,
@@ -5430,7 +5474,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['q'],
       encode: canonical.encodeFleQ,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['register', 'register', 'register'] as const,
@@ -5448,7 +5492,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['q'],
       encode: canonical.encodeFclassQ,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['register', 'register'] as const,
@@ -5465,7 +5509,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['q'],
       encode: canonical.encodeFcvtWQ,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['register', 'register', 'number'] as const,
@@ -5483,7 +5527,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['q'],
       encode: canonical.encodeFcvtWuQ,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['register', 'register', 'number'] as const,
@@ -5501,7 +5545,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['q'],
       encode: canonical.encodeFcvtQW,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['register', 'register', 'number'] as const,
@@ -5519,7 +5563,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['q'],
       encode: canonical.encodeFcvtQWu,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['register', 'register', 'number'] as const,
@@ -5537,7 +5581,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['q', 'zfa'],
       encode: canonical.encodeFliQ,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['register', 'register'] as const,
@@ -5554,7 +5598,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['q', 'zfa'],
       encode: canonical.encodeFminmQ,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['register', 'register', 'register'] as const,
@@ -5572,7 +5616,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['q', 'zfa'],
       encode: canonical.encodeFmaxmQ,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['register', 'register', 'register'] as const,
@@ -5590,7 +5634,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['q', 'zfa'],
       encode: canonical.encodeFroundQ,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['register', 'register', 'number'] as const,
@@ -5608,7 +5652,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['q', 'zfa'],
       encode: canonical.encodeFroundnxQ,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['register', 'register', 'number'] as const,
@@ -5626,7 +5670,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['q', 'zfa'],
       encode: canonical.encodeFleqQ,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['register', 'register', 'register'] as const,
@@ -5644,7 +5688,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['q', 'zfa'],
       encode: canonical.encodeFltqQ,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['register', 'register', 'register'] as const,
@@ -5662,7 +5706,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['q', 'zfhmin'],
       encode: canonical.encodeFcvtQH,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['register', 'register', 'number'] as const,
@@ -5680,7 +5724,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['q', 'zfhmin'],
       encode: canonical.encodeFcvtHQ,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['register', 'register', 'number'] as const,
@@ -5698,7 +5742,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['s'],
       encode: canonical.encodeSfenceVma,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: [] as const,
@@ -5729,7 +5773,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['s'],
       encode: canonical.encodeSret,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [{ sourceSignature: [] as const, encoderSignature: [] as const }],
     },
   ],
@@ -5738,7 +5782,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['sdext'],
       encode: canonical.encodeDret,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [{ sourceSignature: [] as const, encoderSignature: [] as const }],
     },
   ],
@@ -5747,7 +5791,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['smrnmi'],
       encode: canonical.encodeMnret,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [{ sourceSignature: [] as const, encoderSignature: [] as const }],
     },
   ],
@@ -5756,7 +5800,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['ssctr'],
       encode: canonical.encodeSctrclr,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [{ sourceSignature: [] as const, encoderSignature: [] as const }],
     },
   ],
@@ -5765,7 +5809,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['svinval'],
       encode: canonical.encodeSinvalVma,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['register', 'register'] as const,
@@ -5782,7 +5826,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['svinval'],
       encode: canonical.encodeSfenceWInval,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [{ sourceSignature: [] as const, encoderSignature: [] as const }],
     },
   ],
@@ -5791,7 +5835,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['svinval'],
       encode: canonical.encodeSfenceInvalIr,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [{ sourceSignature: [] as const, encoderSignature: [] as const }],
     },
   ],
@@ -5800,7 +5844,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['svinval', 'h'],
       encode: canonical.encodeHinvalVvma,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['register', 'register'] as const,
@@ -5817,7 +5861,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['svinval', 'h'],
       encode: canonical.encodeHinvalGvma,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['register', 'register'] as const,
@@ -5834,7 +5878,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['system'],
       encode: canonical.encodeMret,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [{ sourceSignature: [] as const, encoderSignature: [] as const }],
     },
   ],
@@ -5843,7 +5887,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['system'],
       encode: canonical.encodeWfi,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [{ sourceSignature: [] as const, encoderSignature: [] as const }],
     },
   ],
@@ -5852,7 +5896,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['v'],
       encode: canonical.encodeVsetivli,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['number', 'number', 'register'] as const,
@@ -5870,7 +5914,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['v'],
       encode: canonical.encodeVsetvli,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['number', 'register', 'register'] as const,
@@ -5888,7 +5932,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['v'],
       encode: canonical.encodeVsetvl,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['register', 'register', 'register'] as const,
@@ -5906,7 +5950,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['v'],
       encode: canonical.encodeVlmV,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['register', 'register'] as const,
@@ -5923,7 +5967,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['v'],
       encode: canonical.encodeVsmV,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['register', 'register'] as const,
@@ -5940,7 +5984,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['v'],
       encode: canonical.encodeVle8V,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['number', 'number', 'register', 'register'] as const,
@@ -5959,7 +6003,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['v'],
       encode: canonical.encodeVle16V,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['number', 'number', 'register', 'register'] as const,
@@ -5978,7 +6022,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['v'],
       encode: canonical.encodeVle32V,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['number', 'number', 'register', 'register'] as const,
@@ -5997,7 +6041,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['v'],
       encode: canonical.encodeVle64V,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['number', 'number', 'register', 'register'] as const,
@@ -6016,7 +6060,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['v'],
       encode: canonical.encodeVse8V,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['number', 'number', 'register', 'register'] as const,
@@ -6035,7 +6079,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['v'],
       encode: canonical.encodeVse16V,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['number', 'number', 'register', 'register'] as const,
@@ -6054,7 +6098,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['v'],
       encode: canonical.encodeVse32V,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['number', 'number', 'register', 'register'] as const,
@@ -6073,7 +6117,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['v'],
       encode: canonical.encodeVse64V,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['number', 'number', 'register', 'register'] as const,
@@ -6092,7 +6136,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['v'],
       encode: canonical.encodeVluxei8V,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['number', 'number', 'register', 'register', 'register'] as const,
@@ -6112,7 +6156,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['v'],
       encode: canonical.encodeVluxei16V,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['number', 'number', 'register', 'register', 'register'] as const,
@@ -6132,7 +6176,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['v'],
       encode: canonical.encodeVluxei32V,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['number', 'number', 'register', 'register', 'register'] as const,
@@ -6152,7 +6196,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['v'],
       encode: canonical.encodeVluxei64V,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['number', 'number', 'register', 'register', 'register'] as const,
@@ -6172,7 +6216,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['v'],
       encode: canonical.encodeVsuxei8V,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['number', 'number', 'register', 'register', 'register'] as const,
@@ -6192,7 +6236,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['v'],
       encode: canonical.encodeVsuxei16V,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['number', 'number', 'register', 'register', 'register'] as const,
@@ -6212,7 +6256,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['v'],
       encode: canonical.encodeVsuxei32V,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['number', 'number', 'register', 'register', 'register'] as const,
@@ -6232,7 +6276,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['v'],
       encode: canonical.encodeVsuxei64V,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['number', 'number', 'register', 'register', 'register'] as const,
@@ -6252,7 +6296,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['v'],
       encode: canonical.encodeVlse8V,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['number', 'number', 'register', 'register', 'register'] as const,
@@ -6272,7 +6316,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['v'],
       encode: canonical.encodeVlse16V,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['number', 'number', 'register', 'register', 'register'] as const,
@@ -6292,7 +6336,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['v'],
       encode: canonical.encodeVlse32V,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['number', 'number', 'register', 'register', 'register'] as const,
@@ -6312,7 +6356,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['v'],
       encode: canonical.encodeVlse64V,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['number', 'number', 'register', 'register', 'register'] as const,
@@ -6332,7 +6376,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['v'],
       encode: canonical.encodeVsse8V,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['number', 'number', 'register', 'register', 'register'] as const,
@@ -6352,7 +6396,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['v'],
       encode: canonical.encodeVsse16V,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['number', 'number', 'register', 'register', 'register'] as const,
@@ -6372,7 +6416,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['v'],
       encode: canonical.encodeVsse32V,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['number', 'number', 'register', 'register', 'register'] as const,
@@ -6392,7 +6436,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['v'],
       encode: canonical.encodeVsse64V,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['number', 'number', 'register', 'register', 'register'] as const,
@@ -6412,7 +6456,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['v'],
       encode: canonical.encodeVloxei8V,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['number', 'number', 'register', 'register', 'register'] as const,
@@ -6432,7 +6476,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['v'],
       encode: canonical.encodeVloxei16V,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['number', 'number', 'register', 'register', 'register'] as const,
@@ -6452,7 +6496,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['v'],
       encode: canonical.encodeVloxei32V,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['number', 'number', 'register', 'register', 'register'] as const,
@@ -6472,7 +6516,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['v'],
       encode: canonical.encodeVloxei64V,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['number', 'number', 'register', 'register', 'register'] as const,
@@ -6492,7 +6536,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['v'],
       encode: canonical.encodeVsoxei8V,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['number', 'number', 'register', 'register', 'register'] as const,
@@ -6512,7 +6556,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['v'],
       encode: canonical.encodeVsoxei16V,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['number', 'number', 'register', 'register', 'register'] as const,
@@ -6532,7 +6576,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['v'],
       encode: canonical.encodeVsoxei32V,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['number', 'number', 'register', 'register', 'register'] as const,
@@ -6552,7 +6596,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['v'],
       encode: canonical.encodeVsoxei64V,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['number', 'number', 'register', 'register', 'register'] as const,
@@ -6572,7 +6616,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['v'],
       encode: canonical.encodeVle8ffV,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['number', 'number', 'register', 'register'] as const,
@@ -6591,7 +6635,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['v'],
       encode: canonical.encodeVle16ffV,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['number', 'number', 'register', 'register'] as const,
@@ -6610,7 +6654,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['v'],
       encode: canonical.encodeVle32ffV,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['number', 'number', 'register', 'register'] as const,
@@ -6629,7 +6673,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['v'],
       encode: canonical.encodeVle64ffV,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['number', 'number', 'register', 'register'] as const,
@@ -6648,7 +6692,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['v'],
       encode: canonical.encodeVl1re8V,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['register', 'register'] as const,
@@ -6665,7 +6709,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['v'],
       encode: canonical.encodeVl1re16V,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['register', 'register'] as const,
@@ -6682,7 +6726,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['v'],
       encode: canonical.encodeVl1re32V,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['register', 'register'] as const,
@@ -6699,7 +6743,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['v'],
       encode: canonical.encodeVl1re64V,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['register', 'register'] as const,
@@ -6716,7 +6760,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['v'],
       encode: canonical.encodeVl2re8V,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['register', 'register'] as const,
@@ -6733,7 +6777,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['v'],
       encode: canonical.encodeVl2re16V,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['register', 'register'] as const,
@@ -6750,7 +6794,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['v'],
       encode: canonical.encodeVl2re32V,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['register', 'register'] as const,
@@ -6767,7 +6811,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['v'],
       encode: canonical.encodeVl2re64V,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['register', 'register'] as const,
@@ -6784,7 +6828,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['v'],
       encode: canonical.encodeVl4re8V,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['register', 'register'] as const,
@@ -6801,7 +6845,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['v'],
       encode: canonical.encodeVl4re16V,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['register', 'register'] as const,
@@ -6818,7 +6862,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['v'],
       encode: canonical.encodeVl4re32V,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['register', 'register'] as const,
@@ -6835,7 +6879,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['v'],
       encode: canonical.encodeVl4re64V,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['register', 'register'] as const,
@@ -6852,7 +6896,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['v'],
       encode: canonical.encodeVl8re8V,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['register', 'register'] as const,
@@ -6869,7 +6913,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['v'],
       encode: canonical.encodeVl8re16V,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['register', 'register'] as const,
@@ -6886,7 +6930,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['v'],
       encode: canonical.encodeVl8re32V,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['register', 'register'] as const,
@@ -6903,7 +6947,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['v'],
       encode: canonical.encodeVl8re64V,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['register', 'register'] as const,
@@ -6920,7 +6964,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['v'],
       encode: canonical.encodeVs1rV,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['register', 'register'] as const,
@@ -6937,7 +6981,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['v'],
       encode: canonical.encodeVs2rV,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['register', 'register'] as const,
@@ -6954,7 +6998,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['v'],
       encode: canonical.encodeVs4rV,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['register', 'register'] as const,
@@ -6971,7 +7015,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['v'],
       encode: canonical.encodeVs8rV,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['register', 'register'] as const,
@@ -6988,7 +7032,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['v'],
       encode: canonical.encodeVfaddVf,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['number', 'register', 'register', 'register'] as const,
@@ -7007,7 +7051,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['v'],
       encode: canonical.encodeVfsubVf,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['number', 'register', 'register', 'register'] as const,
@@ -7026,7 +7070,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['v'],
       encode: canonical.encodeVfminVf,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['number', 'register', 'register', 'register'] as const,
@@ -7045,7 +7089,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['v'],
       encode: canonical.encodeVfmaxVf,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['number', 'register', 'register', 'register'] as const,
@@ -7064,7 +7108,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['v'],
       encode: canonical.encodeVfsgnjVf,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['number', 'register', 'register', 'register'] as const,
@@ -7083,7 +7127,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['v'],
       encode: canonical.encodeVfsgnjnVf,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['number', 'register', 'register', 'register'] as const,
@@ -7102,7 +7146,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['v'],
       encode: canonical.encodeVfsgnjxVf,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['number', 'register', 'register', 'register'] as const,
@@ -7121,7 +7165,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['v'],
       encode: canonical.encodeVfslide1upVf,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['number', 'register', 'register', 'register'] as const,
@@ -7140,7 +7184,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['v'],
       encode: canonical.encodeVfslide1downVf,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['number', 'register', 'register', 'register'] as const,
@@ -7159,7 +7203,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['v'],
       encode: canonical.encodeVfmvSF,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['register', 'register'] as const,
@@ -7176,7 +7220,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['v'],
       encode: canonical.encodeVfmergeVfm,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['register', 'register', 'register'] as const,
@@ -7194,7 +7238,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['v'],
       encode: canonical.encodeVfmvVF,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['register', 'register'] as const,
@@ -7211,7 +7255,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['v'],
       encode: canonical.encodeVmfeqVf,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['number', 'register', 'register', 'register'] as const,
@@ -7230,7 +7274,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['v'],
       encode: canonical.encodeVmfleVf,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['number', 'register', 'register', 'register'] as const,
@@ -7249,7 +7293,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['v'],
       encode: canonical.encodeVmfltVf,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['number', 'register', 'register', 'register'] as const,
@@ -7268,7 +7312,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['v'],
       encode: canonical.encodeVmfneVf,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['number', 'register', 'register', 'register'] as const,
@@ -7287,7 +7331,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['v'],
       encode: canonical.encodeVmfgtVf,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['number', 'register', 'register', 'register'] as const,
@@ -7306,7 +7350,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['v'],
       encode: canonical.encodeVmfgeVf,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['number', 'register', 'register', 'register'] as const,
@@ -7325,7 +7369,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['v'],
       encode: canonical.encodeVfdivVf,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['number', 'register', 'register', 'register'] as const,
@@ -7344,7 +7388,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['v'],
       encode: canonical.encodeVfrdivVf,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['number', 'register', 'register', 'register'] as const,
@@ -7363,7 +7407,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['v'],
       encode: canonical.encodeVfmulVf,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['number', 'register', 'register', 'register'] as const,
@@ -7382,7 +7426,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['v'],
       encode: canonical.encodeVfrsubVf,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['number', 'register', 'register', 'register'] as const,
@@ -7401,7 +7445,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['v'],
       encode: canonical.encodeVfmaddVf,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['number', 'register', 'register', 'register'] as const,
@@ -7420,7 +7464,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['v'],
       encode: canonical.encodeVfnmaddVf,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['number', 'register', 'register', 'register'] as const,
@@ -7439,7 +7483,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['v'],
       encode: canonical.encodeVfmsubVf,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['number', 'register', 'register', 'register'] as const,
@@ -7458,7 +7502,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['v'],
       encode: canonical.encodeVfnmsubVf,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['number', 'register', 'register', 'register'] as const,
@@ -7477,7 +7521,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['v'],
       encode: canonical.encodeVfmaccVf,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['number', 'register', 'register', 'register'] as const,
@@ -7496,7 +7540,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['v'],
       encode: canonical.encodeVfnmaccVf,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['number', 'register', 'register', 'register'] as const,
@@ -7515,7 +7559,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['v'],
       encode: canonical.encodeVfmsacVf,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['number', 'register', 'register', 'register'] as const,
@@ -7534,7 +7578,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['v'],
       encode: canonical.encodeVfnmsacVf,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['number', 'register', 'register', 'register'] as const,
@@ -7553,7 +7597,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['v'],
       encode: canonical.encodeVfwaddVf,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['number', 'register', 'register', 'register'] as const,
@@ -7572,7 +7616,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['v'],
       encode: canonical.encodeVfwsubVf,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['number', 'register', 'register', 'register'] as const,
@@ -7591,7 +7635,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['v'],
       encode: canonical.encodeVfwaddWf,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['number', 'register', 'register', 'register'] as const,
@@ -7610,7 +7654,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['v'],
       encode: canonical.encodeVfwsubWf,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['number', 'register', 'register', 'register'] as const,
@@ -7629,7 +7673,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['v'],
       encode: canonical.encodeVfwmulVf,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['number', 'register', 'register', 'register'] as const,
@@ -7648,7 +7692,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['v'],
       encode: canonical.encodeVfwmaccVf,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['number', 'register', 'register', 'register'] as const,
@@ -7667,7 +7711,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['v'],
       encode: canonical.encodeVfwnmaccVf,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['number', 'register', 'register', 'register'] as const,
@@ -7686,7 +7730,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['v'],
       encode: canonical.encodeVfwmsacVf,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['number', 'register', 'register', 'register'] as const,
@@ -7705,7 +7749,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['v'],
       encode: canonical.encodeVfwnmsacVf,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['number', 'register', 'register', 'register'] as const,
@@ -7724,7 +7768,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['v'],
       encode: canonical.encodeVfaddVv,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['number', 'register', 'register', 'register'] as const,
@@ -7743,7 +7787,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['v'],
       encode: canonical.encodeVfredusumVs,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['number', 'register', 'register', 'register'] as const,
@@ -7762,7 +7806,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['v'],
       encode: canonical.encodeVfsubVv,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['number', 'register', 'register', 'register'] as const,
@@ -7781,7 +7825,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['v'],
       encode: canonical.encodeVfredosumVs,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['number', 'register', 'register', 'register'] as const,
@@ -7800,7 +7844,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['v'],
       encode: canonical.encodeVfminVv,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['number', 'register', 'register', 'register'] as const,
@@ -7819,7 +7863,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['v'],
       encode: canonical.encodeVfredminVs,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['number', 'register', 'register', 'register'] as const,
@@ -7838,7 +7882,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['v'],
       encode: canonical.encodeVfmaxVv,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['number', 'register', 'register', 'register'] as const,
@@ -7857,7 +7901,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['v'],
       encode: canonical.encodeVfredmaxVs,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['number', 'register', 'register', 'register'] as const,
@@ -7876,7 +7920,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['v'],
       encode: canonical.encodeVfsgnjVv,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['number', 'register', 'register', 'register'] as const,
@@ -7895,7 +7939,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['v'],
       encode: canonical.encodeVfsgnjnVv,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['number', 'register', 'register', 'register'] as const,
@@ -7914,7 +7958,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['v'],
       encode: canonical.encodeVfsgnjxVv,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['number', 'register', 'register', 'register'] as const,
@@ -7933,7 +7977,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['v'],
       encode: canonical.encodeVfmvFS,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['register', 'register'] as const,
@@ -7950,7 +7994,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['v'],
       encode: canonical.encodeVmfeqVv,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['number', 'register', 'register', 'register'] as const,
@@ -7969,7 +8013,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['v'],
       encode: canonical.encodeVmfleVv,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['number', 'register', 'register', 'register'] as const,
@@ -7988,7 +8032,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['v'],
       encode: canonical.encodeVmfltVv,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['number', 'register', 'register', 'register'] as const,
@@ -8007,7 +8051,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['v'],
       encode: canonical.encodeVmfneVv,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['number', 'register', 'register', 'register'] as const,
@@ -8026,7 +8070,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['v'],
       encode: canonical.encodeVfdivVv,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['number', 'register', 'register', 'register'] as const,
@@ -8045,7 +8089,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['v'],
       encode: canonical.encodeVfmulVv,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['number', 'register', 'register', 'register'] as const,
@@ -8064,7 +8108,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['v'],
       encode: canonical.encodeVfmaddVv,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['number', 'register', 'register', 'register'] as const,
@@ -8083,7 +8127,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['v'],
       encode: canonical.encodeVfnmaddVv,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['number', 'register', 'register', 'register'] as const,
@@ -8102,7 +8146,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['v'],
       encode: canonical.encodeVfmsubVv,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['number', 'register', 'register', 'register'] as const,
@@ -8121,7 +8165,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['v'],
       encode: canonical.encodeVfnmsubVv,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['number', 'register', 'register', 'register'] as const,
@@ -8140,7 +8184,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['v'],
       encode: canonical.encodeVfmaccVv,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['number', 'register', 'register', 'register'] as const,
@@ -8159,7 +8203,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['v'],
       encode: canonical.encodeVfnmaccVv,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['number', 'register', 'register', 'register'] as const,
@@ -8178,7 +8222,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['v'],
       encode: canonical.encodeVfmsacVv,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['number', 'register', 'register', 'register'] as const,
@@ -8197,7 +8241,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['v'],
       encode: canonical.encodeVfnmsacVv,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['number', 'register', 'register', 'register'] as const,
@@ -8216,7 +8260,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['v'],
       encode: canonical.encodeVfcvtXuFV,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['number', 'register', 'register'] as const,
@@ -8234,7 +8278,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['v'],
       encode: canonical.encodeVfcvtXFV,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['number', 'register', 'register'] as const,
@@ -8252,7 +8296,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['v'],
       encode: canonical.encodeVfcvtFXuV,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['number', 'register', 'register'] as const,
@@ -8270,7 +8314,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['v'],
       encode: canonical.encodeVfcvtFXV,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['number', 'register', 'register'] as const,
@@ -8288,7 +8332,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['v'],
       encode: canonical.encodeVfcvtRtzXuFV,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['number', 'register', 'register'] as const,
@@ -8306,7 +8350,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['v'],
       encode: canonical.encodeVfcvtRtzXFV,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['number', 'register', 'register'] as const,
@@ -8324,7 +8368,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['v'],
       encode: canonical.encodeVfwcvtXuFV,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['number', 'register', 'register'] as const,
@@ -8342,7 +8386,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['v'],
       encode: canonical.encodeVfwcvtXFV,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['number', 'register', 'register'] as const,
@@ -8360,7 +8404,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['v'],
       encode: canonical.encodeVfwcvtFXuV,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['number', 'register', 'register'] as const,
@@ -8378,7 +8422,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['v'],
       encode: canonical.encodeVfwcvtFXV,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['number', 'register', 'register'] as const,
@@ -8396,7 +8440,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['v'],
       encode: canonical.encodeVfwcvtFFV,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['number', 'register', 'register'] as const,
@@ -8414,7 +8458,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['v'],
       encode: canonical.encodeVfwcvtRtzXuFV,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['number', 'register', 'register'] as const,
@@ -8432,7 +8476,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['v'],
       encode: canonical.encodeVfwcvtRtzXFV,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['number', 'register', 'register'] as const,
@@ -8450,7 +8494,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['v'],
       encode: canonical.encodeVfncvtXuFW,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['number', 'register', 'register'] as const,
@@ -8468,7 +8512,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['v'],
       encode: canonical.encodeVfncvtXFW,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['number', 'register', 'register'] as const,
@@ -8486,7 +8530,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['v'],
       encode: canonical.encodeVfncvtFXuW,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['number', 'register', 'register'] as const,
@@ -8504,7 +8548,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['v'],
       encode: canonical.encodeVfncvtFXW,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['number', 'register', 'register'] as const,
@@ -8522,7 +8566,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['v'],
       encode: canonical.encodeVfncvtFFW,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['number', 'register', 'register'] as const,
@@ -8540,7 +8584,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['v'],
       encode: canonical.encodeVfncvtRodFFW,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['number', 'register', 'register'] as const,
@@ -8558,7 +8602,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['v'],
       encode: canonical.encodeVfncvtRtzXuFW,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['number', 'register', 'register'] as const,
@@ -8576,7 +8620,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['v'],
       encode: canonical.encodeVfncvtRtzXFW,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['number', 'register', 'register'] as const,
@@ -8594,7 +8638,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['v'],
       encode: canonical.encodeVfsqrtV,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['number', 'register', 'register'] as const,
@@ -8612,7 +8656,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['v'],
       encode: canonical.encodeVfrsqrt7V,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['number', 'register', 'register'] as const,
@@ -8630,7 +8674,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['v'],
       encode: canonical.encodeVfrec7V,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['number', 'register', 'register'] as const,
@@ -8648,7 +8692,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['v'],
       encode: canonical.encodeVfclassV,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['number', 'register', 'register'] as const,
@@ -8666,7 +8710,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['v'],
       encode: canonical.encodeVfwaddVv,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['number', 'register', 'register', 'register'] as const,
@@ -8685,7 +8729,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['v'],
       encode: canonical.encodeVfwredusumVs,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['number', 'register', 'register', 'register'] as const,
@@ -8704,7 +8748,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['v'],
       encode: canonical.encodeVfwsubVv,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['number', 'register', 'register', 'register'] as const,
@@ -8723,7 +8767,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['v'],
       encode: canonical.encodeVfwredosumVs,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['number', 'register', 'register', 'register'] as const,
@@ -8742,7 +8786,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['v'],
       encode: canonical.encodeVfwaddWv,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['number', 'register', 'register', 'register'] as const,
@@ -8761,7 +8805,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['v'],
       encode: canonical.encodeVfwsubWv,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['number', 'register', 'register', 'register'] as const,
@@ -8780,7 +8824,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['v'],
       encode: canonical.encodeVfwmulVv,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['number', 'register', 'register', 'register'] as const,
@@ -8799,7 +8843,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['v'],
       encode: canonical.encodeVfwmaccVv,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['number', 'register', 'register', 'register'] as const,
@@ -8818,7 +8862,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['v'],
       encode: canonical.encodeVfwnmaccVv,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['number', 'register', 'register', 'register'] as const,
@@ -8837,7 +8881,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['v'],
       encode: canonical.encodeVfwmsacVv,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['number', 'register', 'register', 'register'] as const,
@@ -8856,7 +8900,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['v'],
       encode: canonical.encodeVfwnmsacVv,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['number', 'register', 'register', 'register'] as const,
@@ -8875,7 +8919,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['v'],
       encode: canonical.encodeVaddVx,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['number', 'register', 'register', 'register'] as const,
@@ -8894,7 +8938,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['v'],
       encode: canonical.encodeVsubVx,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['number', 'register', 'register', 'register'] as const,
@@ -8913,7 +8957,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['v'],
       encode: canonical.encodeVrsubVx,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['number', 'register', 'register', 'register'] as const,
@@ -8932,7 +8976,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['v'],
       encode: canonical.encodeVminuVx,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['number', 'register', 'register', 'register'] as const,
@@ -8951,7 +8995,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['v'],
       encode: canonical.encodeVminVx,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['number', 'register', 'register', 'register'] as const,
@@ -8970,7 +9014,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['v'],
       encode: canonical.encodeVmaxuVx,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['number', 'register', 'register', 'register'] as const,
@@ -8989,7 +9033,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['v'],
       encode: canonical.encodeVmaxVx,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['number', 'register', 'register', 'register'] as const,
@@ -9008,7 +9052,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['v'],
       encode: canonical.encodeVandVx,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['number', 'register', 'register', 'register'] as const,
@@ -9027,7 +9071,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['v'],
       encode: canonical.encodeVorVx,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['number', 'register', 'register', 'register'] as const,
@@ -9046,7 +9090,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['v'],
       encode: canonical.encodeVxorVx,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['number', 'register', 'register', 'register'] as const,
@@ -9065,7 +9109,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['v'],
       encode: canonical.encodeVrgatherVx,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['number', 'register', 'register', 'register'] as const,
@@ -9084,7 +9128,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['v'],
       encode: canonical.encodeVslideupVx,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['number', 'register', 'register', 'register'] as const,
@@ -9103,7 +9147,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['v'],
       encode: canonical.encodeVslidedownVx,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['number', 'register', 'register', 'register'] as const,
@@ -9122,7 +9166,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['v'],
       encode: canonical.encodeVadcVxm,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['register', 'register', 'register'] as const,
@@ -9140,7 +9184,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['v'],
       encode: canonical.encodeVmadcVxm,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['register', 'register', 'register'] as const,
@@ -9158,7 +9202,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['v'],
       encode: canonical.encodeVmadcVx,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['register', 'register', 'register'] as const,
@@ -9176,7 +9220,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['v'],
       encode: canonical.encodeVsbcVxm,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['register', 'register', 'register'] as const,
@@ -9194,7 +9238,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['v'],
       encode: canonical.encodeVmsbcVxm,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['register', 'register', 'register'] as const,
@@ -9212,7 +9256,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['v'],
       encode: canonical.encodeVmsbcVx,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['register', 'register', 'register'] as const,
@@ -9230,7 +9274,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['v'],
       encode: canonical.encodeVmergeVxm,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['register', 'register', 'register'] as const,
@@ -9248,7 +9292,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['v'],
       encode: canonical.encodeVmvVX,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['register', 'register'] as const,
@@ -9265,7 +9309,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['v'],
       encode: canonical.encodeVmseqVx,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['number', 'register', 'register', 'register'] as const,
@@ -9284,7 +9328,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['v'],
       encode: canonical.encodeVmsneVx,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['number', 'register', 'register', 'register'] as const,
@@ -9303,7 +9347,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['v'],
       encode: canonical.encodeVmsltuVx,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['number', 'register', 'register', 'register'] as const,
@@ -9322,7 +9366,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['v'],
       encode: canonical.encodeVmsltVx,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['number', 'register', 'register', 'register'] as const,
@@ -9341,7 +9385,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['v'],
       encode: canonical.encodeVmsleuVx,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['number', 'register', 'register', 'register'] as const,
@@ -9360,7 +9404,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['v'],
       encode: canonical.encodeVmsleVx,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['number', 'register', 'register', 'register'] as const,
@@ -9379,7 +9423,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['v'],
       encode: canonical.encodeVmsgtuVx,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['number', 'register', 'register', 'register'] as const,
@@ -9398,7 +9442,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['v'],
       encode: canonical.encodeVmsgtVx,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['number', 'register', 'register', 'register'] as const,
@@ -9417,7 +9461,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['v'],
       encode: canonical.encodeVsadduVx,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['number', 'register', 'register', 'register'] as const,
@@ -9436,7 +9480,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['v'],
       encode: canonical.encodeVsaddVx,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['number', 'register', 'register', 'register'] as const,
@@ -9455,7 +9499,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['v'],
       encode: canonical.encodeVssubuVx,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['number', 'register', 'register', 'register'] as const,
@@ -9474,7 +9518,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['v'],
       encode: canonical.encodeVssubVx,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['number', 'register', 'register', 'register'] as const,
@@ -9493,7 +9537,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['v'],
       encode: canonical.encodeVsllVx,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['number', 'register', 'register', 'register'] as const,
@@ -9512,7 +9556,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['v'],
       encode: canonical.encodeVsmulVx,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['number', 'register', 'register', 'register'] as const,
@@ -9531,7 +9575,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['v'],
       encode: canonical.encodeVsrlVx,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['number', 'register', 'register', 'register'] as const,
@@ -9550,7 +9594,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['v'],
       encode: canonical.encodeVsraVx,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['number', 'register', 'register', 'register'] as const,
@@ -9569,7 +9613,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['v'],
       encode: canonical.encodeVssrlVx,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['number', 'register', 'register', 'register'] as const,
@@ -9588,7 +9632,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['v'],
       encode: canonical.encodeVssraVx,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['number', 'register', 'register', 'register'] as const,
@@ -9607,7 +9651,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['v'],
       encode: canonical.encodeVnsrlWx,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['number', 'register', 'register', 'register'] as const,
@@ -9626,7 +9670,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['v'],
       encode: canonical.encodeVnsraWx,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['number', 'register', 'register', 'register'] as const,
@@ -9645,7 +9689,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['v'],
       encode: canonical.encodeVnclipuWx,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['number', 'register', 'register', 'register'] as const,
@@ -9664,7 +9708,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['v'],
       encode: canonical.encodeVnclipWx,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['number', 'register', 'register', 'register'] as const,
@@ -9683,7 +9727,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['v'],
       encode: canonical.encodeVaddVv,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['number', 'register', 'register', 'register'] as const,
@@ -9702,7 +9746,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['v'],
       encode: canonical.encodeVsubVv,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['number', 'register', 'register', 'register'] as const,
@@ -9721,7 +9765,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['v'],
       encode: canonical.encodeVminuVv,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['number', 'register', 'register', 'register'] as const,
@@ -9740,7 +9784,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['v'],
       encode: canonical.encodeVminVv,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['number', 'register', 'register', 'register'] as const,
@@ -9759,7 +9803,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['v'],
       encode: canonical.encodeVmaxuVv,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['number', 'register', 'register', 'register'] as const,
@@ -9778,7 +9822,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['v'],
       encode: canonical.encodeVmaxVv,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['number', 'register', 'register', 'register'] as const,
@@ -9797,7 +9841,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['v'],
       encode: canonical.encodeVandVv,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['number', 'register', 'register', 'register'] as const,
@@ -9816,7 +9860,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['v'],
       encode: canonical.encodeVorVv,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['number', 'register', 'register', 'register'] as const,
@@ -9835,7 +9879,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['v'],
       encode: canonical.encodeVxorVv,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['number', 'register', 'register', 'register'] as const,
@@ -9854,7 +9898,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['v'],
       encode: canonical.encodeVrgatherVv,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['number', 'register', 'register', 'register'] as const,
@@ -9873,7 +9917,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['v'],
       encode: canonical.encodeVrgatherei16Vv,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['number', 'register', 'register', 'register'] as const,
@@ -9892,7 +9936,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['v'],
       encode: canonical.encodeVadcVvm,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['register', 'register', 'register'] as const,
@@ -9910,7 +9954,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['v'],
       encode: canonical.encodeVmadcVvm,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['register', 'register', 'register'] as const,
@@ -9928,7 +9972,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['v'],
       encode: canonical.encodeVmadcVv,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['register', 'register', 'register'] as const,
@@ -9946,7 +9990,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['v'],
       encode: canonical.encodeVsbcVvm,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['register', 'register', 'register'] as const,
@@ -9964,7 +10008,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['v'],
       encode: canonical.encodeVmsbcVvm,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['register', 'register', 'register'] as const,
@@ -9982,7 +10026,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['v'],
       encode: canonical.encodeVmsbcVv,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['register', 'register', 'register'] as const,
@@ -10000,7 +10044,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['v'],
       encode: canonical.encodeVmergeVvm,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['register', 'register', 'register'] as const,
@@ -10018,7 +10062,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['v'],
       encode: canonical.encodeVmvVV,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['register', 'register'] as const,
@@ -10035,7 +10079,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['v'],
       encode: canonical.encodeVmseqVv,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['number', 'register', 'register', 'register'] as const,
@@ -10054,7 +10098,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['v'],
       encode: canonical.encodeVmsneVv,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['number', 'register', 'register', 'register'] as const,
@@ -10073,7 +10117,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['v'],
       encode: canonical.encodeVmsltuVv,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['number', 'register', 'register', 'register'] as const,
@@ -10092,7 +10136,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['v'],
       encode: canonical.encodeVmsltVv,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['number', 'register', 'register', 'register'] as const,
@@ -10111,7 +10155,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['v'],
       encode: canonical.encodeVmsleuVv,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['number', 'register', 'register', 'register'] as const,
@@ -10130,7 +10174,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['v'],
       encode: canonical.encodeVmsleVv,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['number', 'register', 'register', 'register'] as const,
@@ -10149,7 +10193,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['v'],
       encode: canonical.encodeVsadduVv,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['number', 'register', 'register', 'register'] as const,
@@ -10168,7 +10212,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['v'],
       encode: canonical.encodeVsaddVv,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['number', 'register', 'register', 'register'] as const,
@@ -10187,7 +10231,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['v'],
       encode: canonical.encodeVssubuVv,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['number', 'register', 'register', 'register'] as const,
@@ -10206,7 +10250,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['v'],
       encode: canonical.encodeVssubVv,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['number', 'register', 'register', 'register'] as const,
@@ -10225,7 +10269,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['v'],
       encode: canonical.encodeVsllVv,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['number', 'register', 'register', 'register'] as const,
@@ -10244,7 +10288,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['v'],
       encode: canonical.encodeVsmulVv,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['number', 'register', 'register', 'register'] as const,
@@ -10263,7 +10307,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['v'],
       encode: canonical.encodeVsrlVv,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['number', 'register', 'register', 'register'] as const,
@@ -10282,7 +10326,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['v'],
       encode: canonical.encodeVsraVv,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['number', 'register', 'register', 'register'] as const,
@@ -10301,7 +10345,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['v'],
       encode: canonical.encodeVssrlVv,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['number', 'register', 'register', 'register'] as const,
@@ -10320,7 +10364,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['v'],
       encode: canonical.encodeVssraVv,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['number', 'register', 'register', 'register'] as const,
@@ -10339,7 +10383,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['v'],
       encode: canonical.encodeVnsrlWv,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['number', 'register', 'register', 'register'] as const,
@@ -10358,7 +10402,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['v'],
       encode: canonical.encodeVnsraWv,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['number', 'register', 'register', 'register'] as const,
@@ -10377,7 +10421,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['v'],
       encode: canonical.encodeVnclipuWv,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['number', 'register', 'register', 'register'] as const,
@@ -10396,7 +10440,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['v'],
       encode: canonical.encodeVnclipWv,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['number', 'register', 'register', 'register'] as const,
@@ -10415,7 +10459,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['v'],
       encode: canonical.encodeVwredsumuVs,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['number', 'register', 'register', 'register'] as const,
@@ -10434,7 +10478,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['v'],
       encode: canonical.encodeVwredsumVs,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['number', 'register', 'register', 'register'] as const,
@@ -10453,7 +10497,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['v'],
       encode: canonical.encodeVaddVi,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['number', 'register', 'number', 'register'] as const,
@@ -10472,7 +10516,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['v'],
       encode: canonical.encodeVrsubVi,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['number', 'register', 'number', 'register'] as const,
@@ -10491,7 +10535,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['v'],
       encode: canonical.encodeVandVi,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['number', 'register', 'number', 'register'] as const,
@@ -10510,7 +10554,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['v'],
       encode: canonical.encodeVorVi,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['number', 'register', 'number', 'register'] as const,
@@ -10529,7 +10573,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['v'],
       encode: canonical.encodeVxorVi,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['number', 'register', 'number', 'register'] as const,
@@ -10548,7 +10592,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['v'],
       encode: canonical.encodeVrgatherVi,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['number', 'register', 'number', 'register'] as const,
@@ -10567,7 +10611,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['v'],
       encode: canonical.encodeVslideupVi,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['number', 'register', 'number', 'register'] as const,
@@ -10586,7 +10630,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['v'],
       encode: canonical.encodeVslidedownVi,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['number', 'register', 'number', 'register'] as const,
@@ -10605,7 +10649,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['v'],
       encode: canonical.encodeVadcVim,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['register', 'number', 'register'] as const,
@@ -10623,7 +10667,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['v'],
       encode: canonical.encodeVmadcVim,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['register', 'number', 'register'] as const,
@@ -10641,7 +10685,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['v'],
       encode: canonical.encodeVmadcVi,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['register', 'number', 'register'] as const,
@@ -10659,7 +10703,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['v'],
       encode: canonical.encodeVmergeVim,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['register', 'number', 'register'] as const,
@@ -10677,7 +10721,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['v'],
       encode: canonical.encodeVmvVI,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['number', 'register'] as const,
@@ -10694,7 +10738,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['v'],
       encode: canonical.encodeVmseqVi,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['number', 'register', 'number', 'register'] as const,
@@ -10713,7 +10757,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['v'],
       encode: canonical.encodeVmsneVi,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['number', 'register', 'number', 'register'] as const,
@@ -10732,7 +10776,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['v'],
       encode: canonical.encodeVmsleuVi,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['number', 'register', 'number', 'register'] as const,
@@ -10751,7 +10795,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['v'],
       encode: canonical.encodeVmsleVi,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['number', 'register', 'number', 'register'] as const,
@@ -10770,7 +10814,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['v'],
       encode: canonical.encodeVmsgtuVi,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['number', 'register', 'number', 'register'] as const,
@@ -10789,7 +10833,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['v'],
       encode: canonical.encodeVmsgtVi,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['number', 'register', 'number', 'register'] as const,
@@ -10808,7 +10852,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['v'],
       encode: canonical.encodeVsadduVi,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['number', 'register', 'number', 'register'] as const,
@@ -10827,7 +10871,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['v'],
       encode: canonical.encodeVsaddVi,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['number', 'register', 'number', 'register'] as const,
@@ -10846,7 +10890,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['v'],
       encode: canonical.encodeVsllVi,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['number', 'register', 'number', 'register'] as const,
@@ -10865,7 +10909,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['v'],
       encode: canonical.encodeVmv1rV,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['register', 'register'] as const,
@@ -10882,7 +10926,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['v'],
       encode: canonical.encodeVmv2rV,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['register', 'register'] as const,
@@ -10899,7 +10943,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['v'],
       encode: canonical.encodeVmv4rV,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['register', 'register'] as const,
@@ -10916,7 +10960,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['v'],
       encode: canonical.encodeVmv8rV,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['register', 'register'] as const,
@@ -10933,7 +10977,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['v'],
       encode: canonical.encodeVsrlVi,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['number', 'register', 'number', 'register'] as const,
@@ -10952,7 +10996,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['v'],
       encode: canonical.encodeVsraVi,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['number', 'register', 'number', 'register'] as const,
@@ -10971,7 +11015,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['v'],
       encode: canonical.encodeVssrlVi,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['number', 'register', 'number', 'register'] as const,
@@ -10990,7 +11034,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['v'],
       encode: canonical.encodeVssraVi,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['number', 'register', 'number', 'register'] as const,
@@ -11009,7 +11053,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['v'],
       encode: canonical.encodeVnsrlWi,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['number', 'register', 'number', 'register'] as const,
@@ -11028,7 +11072,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['v'],
       encode: canonical.encodeVnsraWi,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['number', 'register', 'number', 'register'] as const,
@@ -11047,7 +11091,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['v'],
       encode: canonical.encodeVnclipuWi,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['number', 'register', 'number', 'register'] as const,
@@ -11066,7 +11110,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['v'],
       encode: canonical.encodeVnclipWi,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['number', 'register', 'number', 'register'] as const,
@@ -11085,7 +11129,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['v'],
       encode: canonical.encodeVredsumVs,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['number', 'register', 'register', 'register'] as const,
@@ -11104,7 +11148,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['v'],
       encode: canonical.encodeVredandVs,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['number', 'register', 'register', 'register'] as const,
@@ -11123,7 +11167,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['v'],
       encode: canonical.encodeVredorVs,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['number', 'register', 'register', 'register'] as const,
@@ -11142,7 +11186,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['v'],
       encode: canonical.encodeVredxorVs,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['number', 'register', 'register', 'register'] as const,
@@ -11161,7 +11205,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['v'],
       encode: canonical.encodeVredminuVs,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['number', 'register', 'register', 'register'] as const,
@@ -11180,7 +11224,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['v'],
       encode: canonical.encodeVredminVs,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['number', 'register', 'register', 'register'] as const,
@@ -11199,7 +11243,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['v'],
       encode: canonical.encodeVredmaxuVs,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['number', 'register', 'register', 'register'] as const,
@@ -11218,7 +11262,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['v'],
       encode: canonical.encodeVredmaxVs,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['number', 'register', 'register', 'register'] as const,
@@ -11237,7 +11281,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['v'],
       encode: canonical.encodeVaadduVv,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['number', 'register', 'register', 'register'] as const,
@@ -11256,7 +11300,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['v'],
       encode: canonical.encodeVaaddVv,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['number', 'register', 'register', 'register'] as const,
@@ -11275,7 +11319,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['v'],
       encode: canonical.encodeVasubuVv,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['number', 'register', 'register', 'register'] as const,
@@ -11294,7 +11338,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['v'],
       encode: canonical.encodeVasubVv,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['number', 'register', 'register', 'register'] as const,
@@ -11313,7 +11357,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['v'],
       encode: canonical.encodeVmvXS,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['register', 'register'] as const,
@@ -11330,7 +11374,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['v'],
       encode: canonical.encodeVzextVf8,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['number', 'register', 'register'] as const,
@@ -11348,7 +11392,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['v'],
       encode: canonical.encodeVsextVf8,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['number', 'register', 'register'] as const,
@@ -11366,7 +11410,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['v'],
       encode: canonical.encodeVzextVf4,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['number', 'register', 'register'] as const,
@@ -11384,7 +11428,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['v'],
       encode: canonical.encodeVsextVf4,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['number', 'register', 'register'] as const,
@@ -11402,7 +11446,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['v'],
       encode: canonical.encodeVzextVf2,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['number', 'register', 'register'] as const,
@@ -11420,7 +11464,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['v'],
       encode: canonical.encodeVsextVf2,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['number', 'register', 'register'] as const,
@@ -11438,7 +11482,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['v'],
       encode: canonical.encodeVcompressVm,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['register', 'register', 'register'] as const,
@@ -11456,7 +11500,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['v'],
       encode: canonical.encodeVmandnMm,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['register', 'register', 'register'] as const,
@@ -11474,7 +11518,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['v'],
       encode: canonical.encodeVmandMm,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['register', 'register', 'register'] as const,
@@ -11492,7 +11536,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['v'],
       encode: canonical.encodeVmorMm,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['register', 'register', 'register'] as const,
@@ -11510,7 +11554,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['v'],
       encode: canonical.encodeVmxorMm,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['register', 'register', 'register'] as const,
@@ -11528,7 +11572,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['v'],
       encode: canonical.encodeVmornMm,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['register', 'register', 'register'] as const,
@@ -11546,7 +11590,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['v'],
       encode: canonical.encodeVmnandMm,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['register', 'register', 'register'] as const,
@@ -11564,7 +11608,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['v'],
       encode: canonical.encodeVmnorMm,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['register', 'register', 'register'] as const,
@@ -11582,7 +11626,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['v'],
       encode: canonical.encodeVmxnorMm,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['register', 'register', 'register'] as const,
@@ -11600,7 +11644,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['v'],
       encode: canonical.encodeVmsbfM,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['number', 'register', 'register'] as const,
@@ -11618,7 +11662,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['v'],
       encode: canonical.encodeVmsofM,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['number', 'register', 'register'] as const,
@@ -11636,7 +11680,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['v'],
       encode: canonical.encodeVmsifM,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['number', 'register', 'register'] as const,
@@ -11654,7 +11698,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['v'],
       encode: canonical.encodeViotaM,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['number', 'register', 'register'] as const,
@@ -11672,7 +11716,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['v'],
       encode: canonical.encodeVidV,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['number', 'register'] as const,
@@ -11689,7 +11733,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['v'],
       encode: canonical.encodeVcpopM,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['number', 'register', 'register'] as const,
@@ -11707,7 +11751,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['v'],
       encode: canonical.encodeVfirstM,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['number', 'register', 'register'] as const,
@@ -11725,7 +11769,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['v'],
       encode: canonical.encodeVdivuVv,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['number', 'register', 'register', 'register'] as const,
@@ -11744,7 +11788,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['v'],
       encode: canonical.encodeVdivVv,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['number', 'register', 'register', 'register'] as const,
@@ -11763,7 +11807,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['v'],
       encode: canonical.encodeVremuVv,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['number', 'register', 'register', 'register'] as const,
@@ -11782,7 +11826,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['v'],
       encode: canonical.encodeVremVv,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['number', 'register', 'register', 'register'] as const,
@@ -11801,7 +11845,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['v'],
       encode: canonical.encodeVmulhuVv,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['number', 'register', 'register', 'register'] as const,
@@ -11820,7 +11864,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['v'],
       encode: canonical.encodeVmulVv,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['number', 'register', 'register', 'register'] as const,
@@ -11839,7 +11883,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['v'],
       encode: canonical.encodeVmulhsuVv,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['number', 'register', 'register', 'register'] as const,
@@ -11858,7 +11902,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['v'],
       encode: canonical.encodeVmulhVv,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['number', 'register', 'register', 'register'] as const,
@@ -11877,7 +11921,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['v'],
       encode: canonical.encodeVmaddVv,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['number', 'register', 'register', 'register'] as const,
@@ -11896,7 +11940,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['v'],
       encode: canonical.encodeVnmsubVv,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['number', 'register', 'register', 'register'] as const,
@@ -11915,7 +11959,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['v'],
       encode: canonical.encodeVmaccVv,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['number', 'register', 'register', 'register'] as const,
@@ -11934,7 +11978,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['v'],
       encode: canonical.encodeVnmsacVv,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['number', 'register', 'register', 'register'] as const,
@@ -11953,7 +11997,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['v'],
       encode: canonical.encodeVwadduVv,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['number', 'register', 'register', 'register'] as const,
@@ -11972,7 +12016,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['v'],
       encode: canonical.encodeVwaddVv,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['number', 'register', 'register', 'register'] as const,
@@ -11991,7 +12035,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['v'],
       encode: canonical.encodeVwsubuVv,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['number', 'register', 'register', 'register'] as const,
@@ -12010,7 +12054,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['v'],
       encode: canonical.encodeVwsubVv,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['number', 'register', 'register', 'register'] as const,
@@ -12029,7 +12073,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['v'],
       encode: canonical.encodeVwadduWv,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['number', 'register', 'register', 'register'] as const,
@@ -12048,7 +12092,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['v'],
       encode: canonical.encodeVwaddWv,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['number', 'register', 'register', 'register'] as const,
@@ -12067,7 +12111,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['v'],
       encode: canonical.encodeVwsubuWv,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['number', 'register', 'register', 'register'] as const,
@@ -12086,7 +12130,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['v'],
       encode: canonical.encodeVwsubWv,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['number', 'register', 'register', 'register'] as const,
@@ -12105,7 +12149,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['v'],
       encode: canonical.encodeVwmuluVv,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['number', 'register', 'register', 'register'] as const,
@@ -12124,7 +12168,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['v'],
       encode: canonical.encodeVwmulsuVv,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['number', 'register', 'register', 'register'] as const,
@@ -12143,7 +12187,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['v'],
       encode: canonical.encodeVwmulVv,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['number', 'register', 'register', 'register'] as const,
@@ -12162,7 +12206,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['v'],
       encode: canonical.encodeVwmaccuVv,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['number', 'register', 'register', 'register'] as const,
@@ -12181,7 +12225,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['v'],
       encode: canonical.encodeVwmaccVv,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['number', 'register', 'register', 'register'] as const,
@@ -12200,7 +12244,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['v'],
       encode: canonical.encodeVwmaccsuVv,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['number', 'register', 'register', 'register'] as const,
@@ -12219,7 +12263,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['v'],
       encode: canonical.encodeVaadduVx,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['number', 'register', 'register', 'register'] as const,
@@ -12238,7 +12282,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['v'],
       encode: canonical.encodeVaaddVx,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['number', 'register', 'register', 'register'] as const,
@@ -12257,7 +12301,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['v'],
       encode: canonical.encodeVasubuVx,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['number', 'register', 'register', 'register'] as const,
@@ -12276,7 +12320,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['v'],
       encode: canonical.encodeVasubVx,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['number', 'register', 'register', 'register'] as const,
@@ -12295,7 +12339,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['v'],
       encode: canonical.encodeVmvSX,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['register', 'register'] as const,
@@ -12312,7 +12356,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['v'],
       encode: canonical.encodeVslide1upVx,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['number', 'register', 'register', 'register'] as const,
@@ -12331,7 +12375,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['v'],
       encode: canonical.encodeVslide1downVx,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['number', 'register', 'register', 'register'] as const,
@@ -12350,7 +12394,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['v'],
       encode: canonical.encodeVdivuVx,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['number', 'register', 'register', 'register'] as const,
@@ -12369,7 +12413,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['v'],
       encode: canonical.encodeVdivVx,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['number', 'register', 'register', 'register'] as const,
@@ -12388,7 +12432,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['v'],
       encode: canonical.encodeVremuVx,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['number', 'register', 'register', 'register'] as const,
@@ -12407,7 +12451,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['v'],
       encode: canonical.encodeVremVx,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['number', 'register', 'register', 'register'] as const,
@@ -12426,7 +12470,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['v'],
       encode: canonical.encodeVmulhuVx,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['number', 'register', 'register', 'register'] as const,
@@ -12445,7 +12489,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['v'],
       encode: canonical.encodeVmulVx,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['number', 'register', 'register', 'register'] as const,
@@ -12464,7 +12508,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['v'],
       encode: canonical.encodeVmulhsuVx,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['number', 'register', 'register', 'register'] as const,
@@ -12483,7 +12527,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['v'],
       encode: canonical.encodeVmulhVx,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['number', 'register', 'register', 'register'] as const,
@@ -12502,7 +12546,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['v'],
       encode: canonical.encodeVmaddVx,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['number', 'register', 'register', 'register'] as const,
@@ -12521,7 +12565,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['v'],
       encode: canonical.encodeVnmsubVx,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['number', 'register', 'register', 'register'] as const,
@@ -12540,7 +12584,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['v'],
       encode: canonical.encodeVmaccVx,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['number', 'register', 'register', 'register'] as const,
@@ -12559,7 +12603,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['v'],
       encode: canonical.encodeVnmsacVx,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['number', 'register', 'register', 'register'] as const,
@@ -12578,7 +12622,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['v'],
       encode: canonical.encodeVwadduVx,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['number', 'register', 'register', 'register'] as const,
@@ -12597,7 +12641,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['v'],
       encode: canonical.encodeVwaddVx,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['number', 'register', 'register', 'register'] as const,
@@ -12616,7 +12660,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['v'],
       encode: canonical.encodeVwsubuVx,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['number', 'register', 'register', 'register'] as const,
@@ -12635,7 +12679,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['v'],
       encode: canonical.encodeVwsubVx,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['number', 'register', 'register', 'register'] as const,
@@ -12654,7 +12698,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['v'],
       encode: canonical.encodeVwadduWx,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['number', 'register', 'register', 'register'] as const,
@@ -12673,7 +12717,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['v'],
       encode: canonical.encodeVwaddWx,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['number', 'register', 'register', 'register'] as const,
@@ -12692,7 +12736,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['v'],
       encode: canonical.encodeVwsubuWx,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['number', 'register', 'register', 'register'] as const,
@@ -12711,7 +12755,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['v'],
       encode: canonical.encodeVwsubWx,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['number', 'register', 'register', 'register'] as const,
@@ -12730,7 +12774,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['v'],
       encode: canonical.encodeVwmuluVx,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['number', 'register', 'register', 'register'] as const,
@@ -12749,7 +12793,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['v'],
       encode: canonical.encodeVwmulsuVx,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['number', 'register', 'register', 'register'] as const,
@@ -12768,7 +12812,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['v'],
       encode: canonical.encodeVwmulVx,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['number', 'register', 'register', 'register'] as const,
@@ -12787,7 +12831,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['v'],
       encode: canonical.encodeVwmaccuVx,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['number', 'register', 'register', 'register'] as const,
@@ -12806,7 +12850,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['v'],
       encode: canonical.encodeVwmaccVx,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['number', 'register', 'register', 'register'] as const,
@@ -12825,7 +12869,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['v'],
       encode: canonical.encodeVwmaccusVx,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['number', 'register', 'register', 'register'] as const,
@@ -12844,7 +12888,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['v'],
       encode: canonical.encodeVwmaccsuVx,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['number', 'register', 'register', 'register'] as const,
@@ -12863,7 +12907,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['zabha'],
       encode: canonical.encodeAmoswapB,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['register', 'register', 'register', 'number', 'number'] as const,
@@ -12883,7 +12927,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['zabha'],
       encode: canonical.encodeAmoaddB,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['register', 'register', 'register', 'number', 'number'] as const,
@@ -12903,7 +12947,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['zabha'],
       encode: canonical.encodeAmoxorB,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['register', 'register', 'register', 'number', 'number'] as const,
@@ -12923,7 +12967,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['zabha'],
       encode: canonical.encodeAmoandB,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['register', 'register', 'register', 'number', 'number'] as const,
@@ -12943,7 +12987,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['zabha'],
       encode: canonical.encodeAmoorB,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['register', 'register', 'register', 'number', 'number'] as const,
@@ -12963,7 +13007,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['zabha'],
       encode: canonical.encodeAmominB,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['register', 'register', 'register', 'number', 'number'] as const,
@@ -12983,7 +13027,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['zabha'],
       encode: canonical.encodeAmomaxB,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['register', 'register', 'register', 'number', 'number'] as const,
@@ -13003,7 +13047,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['zabha'],
       encode: canonical.encodeAmominuB,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['register', 'register', 'register', 'number', 'number'] as const,
@@ -13023,7 +13067,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['zabha'],
       encode: canonical.encodeAmomaxuB,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['register', 'register', 'register', 'number', 'number'] as const,
@@ -13043,7 +13087,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['zabha'],
       encode: canonical.encodeAmoswapH,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['register', 'register', 'register', 'number', 'number'] as const,
@@ -13063,7 +13107,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['zabha'],
       encode: canonical.encodeAmoaddH,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['register', 'register', 'register', 'number', 'number'] as const,
@@ -13083,7 +13127,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['zabha'],
       encode: canonical.encodeAmoxorH,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['register', 'register', 'register', 'number', 'number'] as const,
@@ -13103,7 +13147,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['zabha'],
       encode: canonical.encodeAmoandH,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['register', 'register', 'register', 'number', 'number'] as const,
@@ -13123,7 +13167,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['zabha'],
       encode: canonical.encodeAmoorH,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['register', 'register', 'register', 'number', 'number'] as const,
@@ -13143,7 +13187,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['zabha'],
       encode: canonical.encodeAmominH,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['register', 'register', 'register', 'number', 'number'] as const,
@@ -13163,7 +13207,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['zabha'],
       encode: canonical.encodeAmomaxH,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['register', 'register', 'register', 'number', 'number'] as const,
@@ -13183,7 +13227,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['zabha'],
       encode: canonical.encodeAmominuH,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['register', 'register', 'register', 'number', 'number'] as const,
@@ -13203,7 +13247,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['zabha'],
       encode: canonical.encodeAmomaxuH,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['register', 'register', 'register', 'number', 'number'] as const,
@@ -13223,7 +13267,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['zabha', 'zacas'],
       encode: canonical.encodeAmocasB,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['register', 'register', 'register', 'number', 'number'] as const,
@@ -13243,7 +13287,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['zabha', 'zacas'],
       encode: canonical.encodeAmocasH,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['register', 'register', 'register', 'number', 'number'] as const,
@@ -13263,7 +13307,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['zacas'],
       encode: canonical.encodeAmocasW,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['register', 'register', 'register', 'number', 'number'] as const,
@@ -13283,7 +13327,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['zacas'],
       encode: canonical.encodeAmocasD,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['register', 'register', 'register', 'number', 'number'] as const,
@@ -13303,7 +13347,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['zalasr'],
       encode: canonical.encodeLbAq,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['register', 'register', 'number'] as const,
@@ -13321,7 +13365,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['zalasr'],
       encode: canonical.encodeLhAq,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['register', 'register', 'number'] as const,
@@ -13339,7 +13383,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['zalasr'],
       encode: canonical.encodeLwAq,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['register', 'register', 'number'] as const,
@@ -13357,7 +13401,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['zalasr'],
       encode: canonical.encodeLdAq,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['register', 'register', 'number'] as const,
@@ -13375,7 +13419,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['zalasr'],
       encode: canonical.encodeSbRl,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['register', 'register', 'number'] as const,
@@ -13393,7 +13437,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['zalasr'],
       encode: canonical.encodeShRl,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['register', 'register', 'number'] as const,
@@ -13411,7 +13455,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['zalasr'],
       encode: canonical.encodeSwRl,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['register', 'register', 'number'] as const,
@@ -13429,7 +13473,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['zalasr'],
       encode: canonical.encodeSdRl,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['register', 'register', 'number'] as const,
@@ -13447,7 +13491,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['zawrs'],
       encode: canonical.encodeWrsNto,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [{ sourceSignature: [] as const, encoderSignature: [] as const }],
     },
   ],
@@ -13456,7 +13500,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['zawrs'],
       encode: canonical.encodeWrsSto,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [{ sourceSignature: [] as const, encoderSignature: [] as const }],
     },
   ],
@@ -13465,7 +13509,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['zba'],
       encode: canonical.encodeSh1add,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['register', 'register', 'register'] as const,
@@ -13483,7 +13527,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['zba'],
       encode: canonical.encodeSh2add,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['register', 'register', 'register'] as const,
@@ -13501,7 +13545,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['zba'],
       encode: canonical.encodeSh3add,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['register', 'register', 'register'] as const,
@@ -13519,7 +13563,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['zbb'],
       encode: canonical.encodeAndn,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['register', 'register', 'register'] as const,
@@ -13537,7 +13581,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['zbb'],
       encode: canonical.encodeOrn,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['register', 'register', 'register'] as const,
@@ -13555,7 +13599,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['zbb'],
       encode: canonical.encodeXnor,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['register', 'register', 'register'] as const,
@@ -13573,7 +13617,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['zbb'],
       encode: canonical.encodeClz,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['register', 'register'] as const,
@@ -13590,7 +13634,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['zbb'],
       encode: canonical.encodeCtz,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['register', 'register'] as const,
@@ -13607,7 +13651,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['zbb'],
       encode: canonical.encodeCpop,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['register', 'register'] as const,
@@ -13624,7 +13668,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['zbb'],
       encode: canonical.encodeMax,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['register', 'register', 'register'] as const,
@@ -13642,7 +13686,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['zbb'],
       encode: canonical.encodeMaxu,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['register', 'register', 'register'] as const,
@@ -13660,7 +13704,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['zbb'],
       encode: canonical.encodeMin,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['register', 'register', 'register'] as const,
@@ -13678,7 +13722,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['zbb'],
       encode: canonical.encodeMinu,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['register', 'register', 'register'] as const,
@@ -13696,7 +13740,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['zbb'],
       encode: canonical.encodeSextB,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['register', 'register'] as const,
@@ -13713,7 +13757,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['zbb'],
       encode: canonical.encodeSextH,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['register', 'register'] as const,
@@ -13730,7 +13774,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['zbb'],
       encode: canonical.encodeRol,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['register', 'register', 'register'] as const,
@@ -13748,7 +13792,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['zbb'],
       encode: canonical.encodeRor,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['register', 'register', 'register'] as const,
@@ -13766,7 +13810,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['zbb'],
       encode: canonical.encodeOrcB,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['register', 'register'] as const,
@@ -13783,7 +13827,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['zbc'],
       encode: canonical.encodeClmul,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['register', 'register', 'register'] as const,
@@ -13801,7 +13845,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['zbc'],
       encode: canonical.encodeClmulr,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['register', 'register', 'register'] as const,
@@ -13819,7 +13863,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['zbc'],
       encode: canonical.encodeClmulh,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['register', 'register', 'register'] as const,
@@ -13837,7 +13881,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['zbkb'],
       encode: canonical.encodePack,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['register', 'register', 'register'] as const,
@@ -13855,7 +13899,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['zbkb'],
       encode: canonical.encodePackh,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['register', 'register', 'register'] as const,
@@ -13873,7 +13917,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['zbkb'],
       encode: canonical.encodeBrev8,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['register', 'register'] as const,
@@ -13890,7 +13934,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['zbkx'],
       encode: canonical.encodeXperm4,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['register', 'register', 'register'] as const,
@@ -13908,7 +13952,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['zbkx'],
       encode: canonical.encodeXperm8,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['register', 'register', 'register'] as const,
@@ -13926,7 +13970,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['zbs'],
       encode: canonical.encodeBclr,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['register', 'register', 'register'] as const,
@@ -13944,7 +13988,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['zbs'],
       encode: canonical.encodeBext,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['register', 'register', 'register'] as const,
@@ -13962,7 +14006,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['zbs'],
       encode: canonical.encodeBinv,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['register', 'register', 'register'] as const,
@@ -13980,7 +14024,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['zbs'],
       encode: canonical.encodeBset,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['register', 'register', 'register'] as const,
@@ -13998,7 +14042,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['zcb'],
       encode: canonical.encodeCLbu,
-      instructionLength: 2,
+      instructionSize: 2,
       signatures: [
         {
           sourceSignature: ['register', 'register', 'number'] as const,
@@ -14016,7 +14060,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['zcb'],
       encode: canonical.encodeCLhu,
-      instructionLength: 2,
+      instructionSize: 2,
       signatures: [
         {
           sourceSignature: ['register', 'register', 'number'] as const,
@@ -14034,7 +14078,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['zcb'],
       encode: canonical.encodeCLh,
-      instructionLength: 2,
+      instructionSize: 2,
       signatures: [
         {
           sourceSignature: ['register', 'register', 'number'] as const,
@@ -14052,7 +14096,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['zcb'],
       encode: canonical.encodeCSb,
-      instructionLength: 2,
+      instructionSize: 2,
       signatures: [
         {
           sourceSignature: ['register', 'register', 'number'] as const,
@@ -14070,7 +14114,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['zcb'],
       encode: canonical.encodeCSh,
-      instructionLength: 2,
+      instructionSize: 2,
       signatures: [
         {
           sourceSignature: ['register', 'register', 'number'] as const,
@@ -14088,7 +14132,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['zcb'],
       encode: canonical.encodeCZextB,
-      instructionLength: 2,
+      instructionSize: 2,
       signatures: [
         {
           sourceSignature: ['register'] as const,
@@ -14102,7 +14146,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['zcb'],
       encode: canonical.encodeCSextB,
-      instructionLength: 2,
+      instructionSize: 2,
       signatures: [
         {
           sourceSignature: ['register'] as const,
@@ -14116,7 +14160,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['zcb'],
       encode: canonical.encodeCZextH,
-      instructionLength: 2,
+      instructionSize: 2,
       signatures: [
         {
           sourceSignature: ['register'] as const,
@@ -14130,7 +14174,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['zcb'],
       encode: canonical.encodeCSextH,
-      instructionLength: 2,
+      instructionSize: 2,
       signatures: [
         {
           sourceSignature: ['register'] as const,
@@ -14144,7 +14188,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['zcb'],
       encode: canonical.encodeCNot,
-      instructionLength: 2,
+      instructionSize: 2,
       signatures: [
         {
           sourceSignature: ['register'] as const,
@@ -14158,7 +14202,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['zcb'],
       encode: canonical.encodeCMul,
-      instructionLength: 2,
+      instructionSize: 2,
       signatures: [
         {
           sourceSignature: ['register', 'register'] as const,
@@ -14175,7 +14219,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['zcmop'],
       encode: canonical.encodeCMopN,
-      instructionLength: 2,
+      instructionSize: 2,
       signatures: [
         {
           sourceSignature: ['number'] as const,
@@ -14189,7 +14233,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['zcmp'],
       encode: canonical.encodeCmPush,
-      instructionLength: 2,
+      instructionSize: 2,
       signatures: [
         {
           sourceSignature: ['number', 'number'] as const,
@@ -14206,7 +14250,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['zcmp'],
       encode: canonical.encodeCmPop,
-      instructionLength: 2,
+      instructionSize: 2,
       signatures: [
         {
           sourceSignature: ['number', 'number'] as const,
@@ -14223,7 +14267,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['zcmp'],
       encode: canonical.encodeCmPopretz,
-      instructionLength: 2,
+      instructionSize: 2,
       signatures: [
         {
           sourceSignature: ['number', 'number'] as const,
@@ -14240,7 +14284,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['zcmp'],
       encode: canonical.encodeCmPopret,
-      instructionLength: 2,
+      instructionSize: 2,
       signatures: [
         {
           sourceSignature: ['number', 'number'] as const,
@@ -14257,7 +14301,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['zcmp'],
       encode: canonical.encodeCmMvsa01,
-      instructionLength: 2,
+      instructionSize: 2,
       signatures: [
         {
           sourceSignature: ['number', 'number'] as const,
@@ -14274,7 +14318,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['zcmp'],
       encode: canonical.encodeCmMva01s,
-      instructionLength: 2,
+      instructionSize: 2,
       signatures: [
         {
           sourceSignature: ['number', 'number'] as const,
@@ -14291,7 +14335,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['zcmt'],
       encode: canonical.encodeCmJalt,
-      instructionLength: 2,
+      instructionSize: 2,
       signatures: [
         {
           sourceSignature: ['number'] as const,
@@ -14305,7 +14349,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['zfbfmin'],
       encode: canonical.encodeFcvtBf16S,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['register', 'register', 'number'] as const,
@@ -14323,7 +14367,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['zfbfmin'],
       encode: canonical.encodeFcvtSBf16,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['register', 'register', 'number'] as const,
@@ -14341,7 +14385,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['zfh'],
       encode: canonical.encodeFmaddH,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['register', 'register', 'register', 'register', 'number'] as const,
@@ -14361,7 +14405,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['zfh'],
       encode: canonical.encodeFmsubH,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['register', 'register', 'register', 'register', 'number'] as const,
@@ -14381,7 +14425,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['zfh'],
       encode: canonical.encodeFnmsubH,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['register', 'register', 'register', 'register', 'number'] as const,
@@ -14401,7 +14445,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['zfh'],
       encode: canonical.encodeFnmaddH,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['register', 'register', 'register', 'register', 'number'] as const,
@@ -14421,7 +14465,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['zfh'],
       encode: canonical.encodeFaddH,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['register', 'register', 'register', 'number'] as const,
@@ -14440,7 +14484,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['zfh'],
       encode: canonical.encodeFsubH,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['register', 'register', 'register', 'number'] as const,
@@ -14459,7 +14503,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['zfh'],
       encode: canonical.encodeFmulH,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['register', 'register', 'register', 'number'] as const,
@@ -14478,7 +14522,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['zfh'],
       encode: canonical.encodeFdivH,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['register', 'register', 'register', 'number'] as const,
@@ -14497,7 +14541,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['zfh'],
       encode: canonical.encodeFsqrtH,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['register', 'register', 'number'] as const,
@@ -14515,7 +14559,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['zfh'],
       encode: canonical.encodeFsgnjH,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['register', 'register', 'register'] as const,
@@ -14533,7 +14577,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['zfh'],
       encode: canonical.encodeFsgnjnH,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['register', 'register', 'register'] as const,
@@ -14551,7 +14595,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['zfh'],
       encode: canonical.encodeFsgnjxH,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['register', 'register', 'register'] as const,
@@ -14569,7 +14613,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['zfh'],
       encode: canonical.encodeFminH,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['register', 'register', 'register'] as const,
@@ -14587,7 +14631,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['zfh'],
       encode: canonical.encodeFmaxH,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['register', 'register', 'register'] as const,
@@ -14605,7 +14649,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['zfh'],
       encode: canonical.encodeFeqH,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['register', 'register', 'register'] as const,
@@ -14623,7 +14667,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['zfh'],
       encode: canonical.encodeFltH,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['register', 'register', 'register'] as const,
@@ -14641,7 +14685,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['zfh'],
       encode: canonical.encodeFleH,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['register', 'register', 'register'] as const,
@@ -14659,7 +14703,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['zfh'],
       encode: canonical.encodeFclassH,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['register', 'register'] as const,
@@ -14676,7 +14720,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['zfh'],
       encode: canonical.encodeFcvtWH,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['register', 'register', 'number'] as const,
@@ -14694,7 +14738,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['zfh'],
       encode: canonical.encodeFcvtWuH,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['register', 'register', 'number'] as const,
@@ -14712,7 +14756,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['zfh'],
       encode: canonical.encodeFcvtHW,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['register', 'register', 'number'] as const,
@@ -14730,7 +14774,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['zfh'],
       encode: canonical.encodeFcvtHWu,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['register', 'register', 'number'] as const,
@@ -14748,7 +14792,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['zfh', 'zfa'],
       encode: canonical.encodeFliH,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['register', 'register'] as const,
@@ -14765,7 +14809,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['zfh', 'zfa'],
       encode: canonical.encodeFminmH,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['register', 'register', 'register'] as const,
@@ -14783,7 +14827,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['zfh', 'zfa'],
       encode: canonical.encodeFmaxmH,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['register', 'register', 'register'] as const,
@@ -14801,7 +14845,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['zfh', 'zfa'],
       encode: canonical.encodeFroundH,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['register', 'register', 'number'] as const,
@@ -14819,7 +14863,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['zfh', 'zfa'],
       encode: canonical.encodeFroundnxH,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['register', 'register', 'number'] as const,
@@ -14837,7 +14881,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['zfh', 'zfa'],
       encode: canonical.encodeFleqH,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['register', 'register', 'register'] as const,
@@ -14855,7 +14899,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['zfh', 'zfa'],
       encode: canonical.encodeFltqH,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['register', 'register', 'register'] as const,
@@ -14873,7 +14917,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['zfhmin'],
       encode: canonical.encodeFlh,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['register', 'register', 'number'] as const,
@@ -14891,7 +14935,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['zfhmin'],
       encode: canonical.encodeFsh,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['number', 'register', 'register', 'number'] as const,
@@ -14910,7 +14954,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['zfhmin'],
       encode: canonical.encodeFcvtSH,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['register', 'register', 'number'] as const,
@@ -14928,7 +14972,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['zfhmin'],
       encode: canonical.encodeFcvtHS,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['register', 'register', 'number'] as const,
@@ -14946,7 +14990,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['zfhmin'],
       encode: canonical.encodeFmvXH,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['register', 'register'] as const,
@@ -14963,7 +15007,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['zfhmin'],
       encode: canonical.encodeFmvHX,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['register', 'register'] as const,
@@ -14980,7 +15024,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['zicbo'],
       encode: canonical.encodeCboClean,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['register'] as const,
@@ -14994,7 +15038,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['zicbo'],
       encode: canonical.encodeCboFlush,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['register'] as const,
@@ -15008,7 +15052,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['zicbo'],
       encode: canonical.encodeCboInval,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['register'] as const,
@@ -15022,7 +15066,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['zicbo'],
       encode: canonical.encodeCboZero,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['register'] as const,
@@ -15036,7 +15080,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['zicfiss'],
       encode: canonical.encodeSsamoswapW,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['register', 'register', 'register', 'number', 'number'] as const,
@@ -15056,7 +15100,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['zicfiss'],
       encode: canonical.encodeSsamoswapD,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['register', 'register', 'register', 'number', 'number'] as const,
@@ -15076,7 +15120,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['zicond'],
       encode: canonical.encodeCzeroEqz,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['register', 'register', 'register'] as const,
@@ -15094,7 +15138,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['zicond'],
       encode: canonical.encodeCzeroNez,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['register', 'register', 'register'] as const,
@@ -15112,7 +15156,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['zicsr'],
       encode: canonical.encodeCsrrw,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['register', 'register', 'number'] as const,
@@ -15130,7 +15174,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['zicsr'],
       encode: canonical.encodeCsrrs,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['register', 'register', 'number'] as const,
@@ -15148,7 +15192,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['zicsr'],
       encode: canonical.encodeCsrrc,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['register', 'register', 'number'] as const,
@@ -15166,7 +15210,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['zicsr'],
       encode: canonical.encodeCsrrwi,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['register', 'number', 'number'] as const,
@@ -15184,7 +15228,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['zicsr'],
       encode: canonical.encodeCsrrsi,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['register', 'number', 'number'] as const,
@@ -15202,7 +15246,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['zicsr'],
       encode: canonical.encodeCsrrci,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['register', 'number', 'number'] as const,
@@ -15220,7 +15264,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['zifencei'],
       encode: canonical.encodeFenceI,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: [] as const,
@@ -15246,7 +15290,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['zimop'],
       encode: canonical.encodeMopRN,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['number', 'number', 'number', 'register', 'register'] as const,
@@ -15266,7 +15310,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['zimop'],
       encode: canonical.encodeMopRrN,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['number', 'number', 'register', 'register', 'register'] as const,
@@ -15286,7 +15330,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['zknh'],
       encode: canonical.encodeSha256sum0,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['register', 'register'] as const,
@@ -15303,7 +15347,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['zknh'],
       encode: canonical.encodeSha256sum1,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['register', 'register'] as const,
@@ -15320,7 +15364,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['zknh'],
       encode: canonical.encodeSha256sig0,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['register', 'register'] as const,
@@ -15337,7 +15381,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['zknh'],
       encode: canonical.encodeSha256sig1,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['register', 'register'] as const,
@@ -15354,7 +15398,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['zksed'],
       encode: canonical.encodeSm4ed,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['register', 'register', 'register', 'number'] as const,
@@ -15373,7 +15417,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['zksed'],
       encode: canonical.encodeSm4ks,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['register', 'register', 'register', 'number'] as const,
@@ -15392,7 +15436,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['zksh'],
       encode: canonical.encodeSm3p0,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['register', 'register'] as const,
@@ -15409,7 +15453,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['zksh'],
       encode: canonical.encodeSm3p1,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['register', 'register'] as const,
@@ -15426,7 +15470,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['zvbb'],
       encode: canonical.encodeVandnVv,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['number', 'register', 'register', 'register'] as const,
@@ -15445,7 +15489,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['zvbb'],
       encode: canonical.encodeVandnVx,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['number', 'register', 'register', 'register'] as const,
@@ -15464,7 +15508,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['zvbb'],
       encode: canonical.encodeVbrevV,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['number', 'register', 'register'] as const,
@@ -15482,7 +15526,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['zvbb'],
       encode: canonical.encodeVbrev8V,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['number', 'register', 'register'] as const,
@@ -15500,7 +15544,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['zvbb'],
       encode: canonical.encodeVrev8V,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['number', 'register', 'register'] as const,
@@ -15518,7 +15562,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['zvbb'],
       encode: canonical.encodeVclzV,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['number', 'register', 'register'] as const,
@@ -15536,7 +15580,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['zvbb'],
       encode: canonical.encodeVctzV,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['number', 'register', 'register'] as const,
@@ -15554,7 +15598,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['zvbb'],
       encode: canonical.encodeVcpopV,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['number', 'register', 'register'] as const,
@@ -15572,7 +15616,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['zvbb'],
       encode: canonical.encodeVrolVv,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['number', 'register', 'register', 'register'] as const,
@@ -15591,7 +15635,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['zvbb'],
       encode: canonical.encodeVrolVx,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['number', 'register', 'register', 'register'] as const,
@@ -15610,7 +15654,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['zvbb'],
       encode: canonical.encodeVrorVv,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['number', 'register', 'register', 'register'] as const,
@@ -15629,7 +15673,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['zvbb'],
       encode: canonical.encodeVrorVx,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['number', 'register', 'register', 'register'] as const,
@@ -15648,7 +15692,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['zvbb'],
       encode: canonical.encodeVrorVi,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['number', 'number', 'register', 'number', 'register'] as const,
@@ -15668,7 +15712,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['zvbb'],
       encode: canonical.encodeVwsllVv,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['number', 'register', 'register', 'register'] as const,
@@ -15687,7 +15731,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['zvbb'],
       encode: canonical.encodeVwsllVx,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['number', 'register', 'register', 'register'] as const,
@@ -15706,7 +15750,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['zvbb'],
       encode: canonical.encodeVwsllVi,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['number', 'register', 'number', 'register'] as const,
@@ -15725,7 +15769,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['zvbc'],
       encode: canonical.encodeVclmulVv,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['number', 'register', 'register', 'register'] as const,
@@ -15744,7 +15788,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['zvbc'],
       encode: canonical.encodeVclmulVx,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['number', 'register', 'register', 'register'] as const,
@@ -15763,7 +15807,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['zvbc'],
       encode: canonical.encodeVclmulhVv,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['number', 'register', 'register', 'register'] as const,
@@ -15782,7 +15826,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['zvbc'],
       encode: canonical.encodeVclmulhVx,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['number', 'register', 'register', 'register'] as const,
@@ -15801,7 +15845,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['zvfbfmin'],
       encode: canonical.encodeVfncvtbf16FFW,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['number', 'register', 'register'] as const,
@@ -15819,7 +15863,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['zvfbfmin'],
       encode: canonical.encodeVfwcvtbf16FFV,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['number', 'register', 'register'] as const,
@@ -15837,7 +15881,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['zvfbfwma'],
       encode: canonical.encodeVfwmaccbf16Vv,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['number', 'register', 'register', 'register'] as const,
@@ -15856,7 +15900,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['zvfbfwma'],
       encode: canonical.encodeVfwmaccbf16Vf,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['number', 'register', 'register', 'register'] as const,
@@ -15875,7 +15919,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['zvkg'],
       encode: canonical.encodeVgmulVv,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['register', 'register'] as const,
@@ -15892,7 +15936,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['zvkg'],
       encode: canonical.encodeVghshVv,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['register', 'register', 'register'] as const,
@@ -15910,7 +15954,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['zvkned'],
       encode: canonical.encodeVaesdfVv,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['register', 'register'] as const,
@@ -15927,7 +15971,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['zvkned'],
       encode: canonical.encodeVaesdfVs,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['register', 'register'] as const,
@@ -15944,7 +15988,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['zvkned'],
       encode: canonical.encodeVaesdmVv,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['register', 'register'] as const,
@@ -15961,7 +16005,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['zvkned'],
       encode: canonical.encodeVaesdmVs,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['register', 'register'] as const,
@@ -15978,7 +16022,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['zvkned'],
       encode: canonical.encodeVaesefVv,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['register', 'register'] as const,
@@ -15995,7 +16039,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['zvkned'],
       encode: canonical.encodeVaesefVs,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['register', 'register'] as const,
@@ -16012,7 +16056,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['zvkned'],
       encode: canonical.encodeVaesemVv,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['register', 'register'] as const,
@@ -16029,7 +16073,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['zvkned'],
       encode: canonical.encodeVaesemVs,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['register', 'register'] as const,
@@ -16046,7 +16090,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['zvkned'],
       encode: canonical.encodeVaeszVs,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['register', 'register'] as const,
@@ -16063,7 +16107,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['zvkned'],
       encode: canonical.encodeVaeskf1Vi,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['register', 'number', 'register'] as const,
@@ -16081,7 +16125,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['zvkned'],
       encode: canonical.encodeVaeskf2Vi,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['register', 'number', 'register'] as const,
@@ -16099,7 +16143,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['zvknha'],
       encode: canonical.encodeVsha2msVv,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['register', 'register', 'register'] as const,
@@ -16117,7 +16161,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['zvknha'],
       encode: canonical.encodeVsha2chVv,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['register', 'register', 'register'] as const,
@@ -16135,7 +16179,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['zvknha'],
       encode: canonical.encodeVsha2clVv,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['register', 'register', 'register'] as const,
@@ -16153,7 +16197,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['zvksed'],
       encode: canonical.encodeVsm4kVi,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['register', 'number', 'register'] as const,
@@ -16171,7 +16215,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['zvksed'],
       encode: canonical.encodeVsm4rVv,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['register', 'register'] as const,
@@ -16188,7 +16232,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['zvksed'],
       encode: canonical.encodeVsm4rVs,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['register', 'register'] as const,
@@ -16205,7 +16249,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['zvksh'],
       encode: canonical.encodeVsm3cVi,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['register', 'number', 'register'] as const,
@@ -16223,7 +16267,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['zvksh'],
       encode: canonical.encodeVsm3meVv,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['register', 'register', 'register'] as const,
@@ -16241,7 +16285,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['i'],
       encode: pseudo.encodeNop,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [{ sourceSignature: [] as const, encoderSignature: [] as const }],
     },
   ],
@@ -16250,7 +16294,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['i'],
       encode: pseudo.encodeMv,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['register', 'register'] as const,
@@ -16267,7 +16311,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['i'],
       encode: pseudo.encodeNot,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['register', 'register'] as const,
@@ -16284,7 +16328,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['i'],
       encode: pseudo.encodeNeg,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['register', 'register'] as const,
@@ -16301,7 +16345,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['i'],
       encode: pseudo.encodeNegw,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['register', 'register'] as const,
@@ -16318,7 +16362,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['i'],
       encode: pseudo.encodeSextW,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['register', 'register'] as const,
@@ -16335,7 +16379,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['i'],
       encode: pseudo.encodeZextB,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['register', 'register'] as const,
@@ -16352,7 +16396,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['zbkb'],
       encode: pseudo.encodeZextH,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['register', 'register'] as const,
@@ -16369,7 +16413,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['zba'],
       encode: pseudo.encodeZextW,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['register', 'register'] as const,
@@ -16386,7 +16430,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['i'],
       encode: pseudo.encodeSeqz,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['register', 'register'] as const,
@@ -16403,7 +16447,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['i'],
       encode: pseudo.encodeSnez,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['register', 'register'] as const,
@@ -16420,7 +16464,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['i'],
       encode: pseudo.encodeSltz,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['register', 'register'] as const,
@@ -16437,7 +16481,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['i'],
       encode: pseudo.encodeSgtz,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['register', 'register'] as const,
@@ -16454,7 +16498,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['i'],
       encode: pseudo.encodeSgt,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['register', 'register', 'register'] as const,
@@ -16472,7 +16516,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['i'],
       encode: pseudo.encodeSgtu,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['register', 'register', 'register'] as const,
@@ -16490,7 +16534,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['i'],
       encode: pseudo.encodeLi,
-      instructionLength: (_rd: number, value: number | bigint): number =>
+      instructionSize: (_rd: number, value: number | bigint): number =>
         BigInt(value) >= -2048n && BigInt(value) <= 2047n ? 4 : 44,
       signatures: [
         {
@@ -16508,7 +16552,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['i'],
       encode: pseudo.encodeLa,
-      instructionLength: 8,
+      instructionSize: 8,
       signatures: [
         {
           sourceSignature: ['register', 'number', 'number'] as const,
@@ -16535,7 +16579,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['i'],
       encode: pseudo.encodeLla,
-      instructionLength: 8,
+      instructionSize: 8,
       signatures: [
         {
           sourceSignature: ['register', 'number', 'number'] as const,
@@ -16553,7 +16597,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['i'],
       encode: pseudo.encodeLga,
-      instructionLength: 8,
+      instructionSize: 8,
       signatures: [
         {
           sourceSignature: ['register', 'number', 'number'] as const,
@@ -16571,7 +16615,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['i'],
       encode: pseudo.encodeCall,
-      instructionLength: 8,
+      instructionSize: 8,
       signatures: [
         {
           sourceSignature: ['register', 'number', 'number'] as const,
@@ -16598,7 +16642,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['i'],
       encode: pseudo.encodeTail,
-      instructionLength: 8,
+      instructionSize: 8,
       signatures: [
         {
           sourceSignature: ['number', 'number'] as const,
@@ -16623,7 +16667,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['i'],
       encode: pseudo.encodeJump,
-      instructionLength: 8,
+      instructionSize: 8,
       signatures: [
         {
           sourceSignature: ['register', 'number', 'number'] as const,
@@ -16641,7 +16685,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['i'],
       encode: pseudo.encodeJ,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['address'] as const,
@@ -16657,7 +16701,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['i'],
       encode: pseudo.encodeRet,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [{ sourceSignature: [] as const, encoderSignature: [] as const }],
     },
   ],
@@ -16666,7 +16710,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['i'],
       encode: pseudo.encodeJr,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['register'] as const,
@@ -16680,7 +16724,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['i'],
       encode: pseudo.encodeBeqz,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['register', 'address'] as const,
@@ -16698,7 +16742,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['i'],
       encode: pseudo.encodeBnez,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['register', 'address'] as const,
@@ -16716,7 +16760,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['i'],
       encode: pseudo.encodeBlez,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['register', 'address'] as const,
@@ -16734,7 +16778,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['i'],
       encode: pseudo.encodeBgez,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['register', 'address'] as const,
@@ -16752,7 +16796,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['i'],
       encode: pseudo.encodeBltz,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['register', 'address'] as const,
@@ -16770,7 +16814,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['i'],
       encode: pseudo.encodeBgtz,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['register', 'address'] as const,
@@ -16788,7 +16832,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['i'],
       encode: pseudo.encodeBgt,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['register', 'register', 'address'] as const,
@@ -16807,7 +16851,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['i'],
       encode: pseudo.encodeBle,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['register', 'register', 'address'] as const,
@@ -16826,7 +16870,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['i'],
       encode: pseudo.encodeBgtu,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['register', 'register', 'address'] as const,
@@ -16845,7 +16889,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['i'],
       encode: pseudo.encodeBleu,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['register', 'register', 'address'] as const,
@@ -16864,7 +16908,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['zfh'],
       encode: pseudo.encodeFmvH,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['register', 'register'] as const,
@@ -16881,7 +16925,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['f'],
       encode: pseudo.encodeFmvS,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['register', 'register'] as const,
@@ -16898,7 +16942,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['d'],
       encode: pseudo.encodeFmvD,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['register', 'register'] as const,
@@ -16915,7 +16959,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['q'],
       encode: pseudo.encodeFmvQ,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['register', 'register'] as const,
@@ -16932,7 +16976,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['zfh'],
       encode: pseudo.encodeFabsH,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['register', 'register'] as const,
@@ -16949,7 +16993,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['f'],
       encode: pseudo.encodeFabsS,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['register', 'register'] as const,
@@ -16966,7 +17010,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['d'],
       encode: pseudo.encodeFabsD,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['register', 'register'] as const,
@@ -16983,7 +17027,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['q'],
       encode: pseudo.encodeFabsQ,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['register', 'register'] as const,
@@ -17000,7 +17044,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['zfh'],
       encode: pseudo.encodeFnegH,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['register', 'register'] as const,
@@ -17017,7 +17061,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['f'],
       encode: pseudo.encodeFnegS,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['register', 'register'] as const,
@@ -17034,7 +17078,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['d'],
       encode: pseudo.encodeFnegD,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['register', 'register'] as const,
@@ -17051,7 +17095,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['q'],
       encode: pseudo.encodeFnegQ,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['register', 'register'] as const,
@@ -17068,7 +17112,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['zfh'],
       encode: pseudo.encodeFgtH,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['register', 'register', 'register'] as const,
@@ -17086,7 +17130,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['zfh'],
       encode: pseudo.encodeFgeH,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['register', 'register', 'register'] as const,
@@ -17104,7 +17148,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['f'],
       encode: pseudo.encodeFgtS,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['register', 'register', 'register'] as const,
@@ -17122,7 +17166,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['f'],
       encode: pseudo.encodeFgeS,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['register', 'register', 'register'] as const,
@@ -17140,7 +17184,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['d'],
       encode: pseudo.encodeFgtD,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['register', 'register', 'register'] as const,
@@ -17158,7 +17202,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['d'],
       encode: pseudo.encodeFgeD,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['register', 'register', 'register'] as const,
@@ -17176,7 +17220,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['q'],
       encode: pseudo.encodeFgtQ,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['register', 'register', 'register'] as const,
@@ -17194,7 +17238,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['q'],
       encode: pseudo.encodeFgeQ,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['register', 'register', 'register'] as const,
@@ -17212,7 +17256,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['i'],
       encode: pseudo.encodePause,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [{ sourceSignature: [] as const, encoderSignature: [] as const }],
     },
   ],
@@ -17221,7 +17265,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['zicsr'],
       encode: pseudo.encodeRdcycle,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['register'] as const,
@@ -17235,7 +17279,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['zicsr'],
       encode: pseudo.encodeRdcycleh,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['register'] as const,
@@ -17249,7 +17293,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['zicsr'],
       encode: pseudo.encodeRdtime,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['register'] as const,
@@ -17263,7 +17307,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['zicsr'],
       encode: pseudo.encodeRdtimeh,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['register'] as const,
@@ -17277,7 +17321,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['zicsr'],
       encode: pseudo.encodeRdinstret,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['register'] as const,
@@ -17291,7 +17335,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['zicsr'],
       encode: pseudo.encodeRdinstreth,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['register'] as const,
@@ -17305,7 +17349,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['zicsr'],
       encode: pseudo.encodeCsrr,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['register', 'number'] as const,
@@ -17322,7 +17366,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['zicsr'],
       encode: pseudo.encodeCsrw,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['number', 'register'] as const,
@@ -17339,7 +17383,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['zicsr'],
       encode: pseudo.encodeCsrs,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['number', 'register'] as const,
@@ -17356,7 +17400,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['zicsr'],
       encode: pseudo.encodeCsrc,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['number', 'register'] as const,
@@ -17373,7 +17417,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['zicsr'],
       encode: pseudo.encodeCsrwi,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['number', 'number'] as const,
@@ -17390,7 +17434,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['zicsr'],
       encode: pseudo.encodeCsrsi,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['number', 'number'] as const,
@@ -17407,7 +17451,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['zicsr'],
       encode: pseudo.encodeCsrci,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['number', 'number'] as const,
@@ -17424,7 +17468,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['zicsr'],
       encode: pseudo.encodeFrcsr,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['register'] as const,
@@ -17438,7 +17482,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['zicsr'],
       encode: pseudo.encodeFscsr,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['register', 'register'] as const,
@@ -17455,7 +17499,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['zicsr'],
       encode: pseudo.encodeFrrm,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['register'] as const,
@@ -17469,7 +17513,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['zicsr'],
       encode: pseudo.encodeFsrm,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['register', 'register'] as const,
@@ -17486,7 +17530,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['zicsr'],
       encode: pseudo.encodeFsrmi,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['register', 'number'] as const,
@@ -17503,7 +17547,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['zicsr'],
       encode: pseudo.encodeFrflags,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['register'] as const,
@@ -17517,7 +17561,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['zicsr'],
       encode: pseudo.encodeFsflags,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['register', 'register'] as const,
@@ -17534,7 +17578,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['zicsr'],
       encode: pseudo.encodeFsflagsi,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['register', 'number'] as const,
@@ -17551,7 +17595,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['v'],
       encode: pseudo.encodeVfnegV,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['register', 'register'] as const,
@@ -17568,7 +17612,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['v'],
       encode: pseudo.encodeVfabsV,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['register', 'register'] as const,
@@ -17585,7 +17629,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['v'],
       encode: pseudo.encodeVmclrM,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['register'] as const,
@@ -17599,7 +17643,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['v'],
       encode: pseudo.encodeVmfgeVv,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['register', 'number', 'number', 'number'] as const,
@@ -17618,7 +17662,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['v'],
       encode: pseudo.encodeVmfgtVv,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['register', 'number', 'number', 'number'] as const,
@@ -17637,7 +17681,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['v'],
       encode: pseudo.encodeVmmvM,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['register', 'register'] as const,
@@ -17654,7 +17698,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['v'],
       encode: pseudo.encodeVmnotM,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['register', 'register'] as const,
@@ -17671,7 +17715,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['v'],
       encode: pseudo.encodeVmsetM,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['register'] as const,
@@ -17685,7 +17729,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['v'],
       encode: pseudo.encodeVmsgeVi,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['register', 'number', 'number', 'number'] as const,
@@ -17704,7 +17748,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['v'],
       encode: pseudo.encodeVmsgeuVi,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['register', 'number', 'number', 'number'] as const,
@@ -17723,7 +17767,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['v'],
       encode: pseudo.encodeVmsgeVv,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['register', 'number', 'number', 'number'] as const,
@@ -17742,7 +17786,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['v'],
       encode: pseudo.encodeVmsgeuVv,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['register', 'number', 'number', 'number'] as const,
@@ -17761,7 +17805,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['v'],
       encode: pseudo.encodeVmsgtVv,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['register', 'number', 'number', 'number'] as const,
@@ -17780,7 +17824,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['v'],
       encode: pseudo.encodeVmsgtuVv,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['register', 'number', 'number', 'number'] as const,
@@ -17799,7 +17843,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['v'],
       encode: pseudo.encodeVmsltVi,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['register', 'number', 'number', 'number'] as const,
@@ -17818,7 +17862,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['v'],
       encode: pseudo.encodeVmsltuVi,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['register', 'number', 'number', 'number'] as const,
@@ -17837,7 +17881,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['v'],
       encode: pseudo.encodeVnegV,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['register', 'register'] as const,
@@ -17854,7 +17898,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['v'],
       encode: pseudo.encodeVnotV,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['register', 'register', 'number'] as const,
@@ -17872,7 +17916,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['v'],
       encode: pseudo.encodeVncvtXXW,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['register', 'register', 'number'] as const,
@@ -17890,7 +17934,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['v'],
       encode: pseudo.encodeVwcvtXXV,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['register', 'register', 'number'] as const,
@@ -17908,7 +17952,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['v'],
       encode: pseudo.encodeVwcvtuXXV,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['register', 'register', 'number'] as const,
@@ -17926,7 +17970,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['v'],
       encode: pseudo.encodeVl1rV,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['register', 'register'] as const,
@@ -17943,7 +17987,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['v'],
       encode: pseudo.encodeVl2rV,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['register', 'register'] as const,
@@ -17960,7 +18004,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['v'],
       encode: pseudo.encodeVl4rV,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['register', 'register'] as const,
@@ -17977,7 +18021,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['v'],
       encode: pseudo.encodeVl8rV,
-      instructionLength: 4,
+      instructionSize: 4,
       signatures: [
         {
           sourceSignature: ['register', 'register'] as const,
@@ -17994,7 +18038,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['v'],
       encode: pseudo.encodeVmsgeVx,
-      instructionLength: 8,
+      instructionSize: 8,
       signatures: [
         {
           sourceSignature: ['register', 'number', 'number'] as const,
@@ -18012,7 +18056,7 @@ const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['v'],
       encode: pseudo.encodeVmsgeuVx,
-      instructionLength: 8,
+      instructionSize: 8,
       signatures: [
         {
           sourceSignature: ['register', 'number', 'number'] as const,

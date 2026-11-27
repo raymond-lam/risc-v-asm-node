@@ -20,37 +20,50 @@
  * production public API.
  */
 
-import { encode } from '#encode';
-import type { EncodeMetadata } from '#encode';
+import { Readable } from 'node:stream';
+import { encode } from '#assemble/encode';
+import type { Statement } from '#parse';
+import type { RelocationSpec } from '#parse';
+import { sourceStatements } from '#testing/stream';
 
 /**
- * Iterate the encode generator and concatenate all instruction byte chunks
- * into a single buffer, returning both the complete `.text` section and the
- * collected metadata.
+ * Iterate the encode generator and concatenate all instruction byte chunks into
+ * a single buffer.  Relocations and the compressed flag are read from the placed
+ * statements, which is where the statements pass decides them.
  *
  * @param lines - Source lines in assembly order.
  * @param symbols - Symbol-table mapping label names to byte addresses.
  * @param baseAddress - Address assigned to the first instruction byte.
- * @returns Concatenated text bytes and encoding metadata.
+ * @returns Concatenated text bytes plus the relocations and compressed flag.
  */
 export const collectEncode = async (
   lines: AsyncIterable<string>,
   symbols: ReadonlyMap<string, number>,
   baseAddress = 0
-): Promise<{ readonly textBytes: Uint8Array } & EncodeMetadata> => {
+): Promise<{
+  readonly textBytes: Uint8Array;
+  readonly relocations: readonly RelocationSpec[];
+  readonly hasCompressed: boolean;
+}> => {
+  const texts: string[] = [];
+  for await (const line of lines) texts.push(line);
+
+  const statements: Statement[] = [];
+  for await (const statement of sourceStatements(texts, baseAddress)) statements.push(statement);
+
   const chunks: Uint8Array[] = [];
-  const it = encode(lines, symbols, baseAddress);
-  let result = await it.next();
-  while (!result.done) {
-    chunks.push(result.value);
-    result = await it.next();
-  }
-  const meta: EncodeMetadata = result.value;
-  const textBytes = new Uint8Array(meta.totalTextSize);
+  for await (const chunk of encode(Readable.from(statements), symbols)) chunks.push(chunk);
+
+  const textBytes = new Uint8Array(chunks.reduce((total, chunk) => total + chunk.length, 0));
   let offset = 0;
   for (const chunk of chunks) {
     textBytes.set(chunk, offset);
     offset += chunk.length;
   }
-  return { ...meta, textBytes };
+
+  return {
+    textBytes,
+    relocations: statements.flatMap((statement) => statement.relocations),
+    hasCompressed: statements.some((statement) => statement.compressed),
+  };
 };

@@ -549,7 +549,7 @@ test('CLI rejects unknown mnemonic with line number', async () => {
   await writeFile(testFile, 'foobar x1, x0, 1\n');
   const { exitCode, stderr } = await runCli(['-o', outFile, testFile]);
   assert.strictEqual(exitCode, 1);
-  assert.match(stderr, /line 1/);
+  assert.match(stderr, /:1:/);
 });
 
 test('CLI rejects malformed label with line number', async () => {
@@ -559,5 +559,5 @@ test('CLI rejects malformed label with line number', async () => {
   await writeFile(testFile, ':addi x1, x0, 1\n');
   const { exitCode, stderr } = await runCli(['-o', outFile, testFile]);
   assert.strictEqual(exitCode, 1);
-  assert.match(stderr, /line 1/);
+  assert.match(stderr, /:1:/);
 });

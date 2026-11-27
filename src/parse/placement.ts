@@ -14,51 +14,45 @@
  * limitations under the License.
  */
 
-// Per-instruction-line analysis, independent of any section or address state.
-// Given a mnemonic, its registry entry, and its operand texts, these helpers
-// derive the encoded length, the symbol references, and the relocation
-// specifications together with zero-substituted operands.  The layout pass
-// supplies the location counter; nothing here reads or writes section state.
+// Instruction placement: size, extension validation, symbol references, and
+// relocations for a parsed instruction at a known section address.  This module
+// does not parse source text into semantic operands; that is instructions.ts.
 
-import { INSTRUCTION_MAP, isRegisterText } from '#instructions';
+import { INSTRUCTION_MAP } from '#instructions';
 import type { InstructionSignature } from '#instructions';
-import { parseIntegerLiteral, parseOperator } from '#parse';
 import {
+  R_RISCV_BRANCH,
+  R_RISCV_HI20,
+  R_RISCV_JAL,
   R_RISCV_LO12_I,
   R_RISCV_LO12_S,
-  R_RISCV_HI20,
   R_RISCV_PCREL_HI20,
   R_RISCV_PCREL_LO12_I,
   R_RISCV_PCREL_LO12_S,
-  relocationTypeForArg,
-} from '#relocations';
-import type { RelocationSpec } from '#relocations';
+} from '#instructions';
+import type { Operand } from '#parse/instructions';
+import { selectSignature } from '#parse/instructions';
+import { parseOperator } from '#parse/operators';
+import { isRegisterText } from '#parse/registers';
+import type { RelocationSpec } from '#parse/relocation';
+import { parseIntegerLiteral } from '#utils/integer';
+import type { SourceLocation } from '#utils/sourceLine';
+
+/** What one instruction contributes to its section. */
+export type InstructionPlacement = Readonly<{
+  size: number;
+  signature: InstructionSignature;
+  operands: readonly string[];
+  modifiedOperands: readonly string[];
+  references: readonly string[];
+  relocations: readonly RelocationSpec[];
+  compressed: boolean;
+}>;
 
 type InstructionEntry = NonNullable<ReturnType<typeof INSTRUCTION_MAP.get>>;
 
 // Match offset(base) where offset may contain parentheses (e.g., %hi(sym)).
 const OFFSET_BASE_OPERAND = /^(.*)\(([^()]+)\)$/;
-
-/**
- * Look up a mnemonic in the authoritative instruction registry.
- *
- * @param written - Source spelling of the mnemonic, used in error messages.
- * @param mnemonic - Normalized (lowercase) mnemonic.
- * @param lineNumber - One-based source line used in error messages.
- * @returns The instruction map entry.
- * @throws Error if the mnemonic is unknown.
- */
-export const lookupInstruction = (
-  written: string,
-  mnemonic: string,
-  lineNumber: number
-): InstructionEntry => {
-  const instruction = INSTRUCTION_MAP.get(mnemonic);
-  if (!instruction) {
-    throw new Error(`Unknown mnemonic "${written}" at line ${lineNumber}`);
-  }
-  return instruction;
-};
 
 /**
  * Resolve an instruction's byte length, including variable-length pseudo-instructions.
@@ -71,15 +65,15 @@ export const lookupInstruction = (
  * @returns The encoded instruction length in bytes.
  * @throws Error if a variable-length instruction has invalid operands.
  */
-export const resolveInstructionLength = (
+export const resolveInstructionSize = (
   instruction: InstructionEntry,
   mnemonic: string,
   written: string,
   operands: readonly string[],
   lineNumber: number
 ): number => {
-  if (typeof instruction.instructionLength !== 'function') {
-    return instruction.instructionLength;
+  if (typeof instruction.instructionSize !== 'function') {
+    return instruction.instructionSize;
   }
 
   if (mnemonic !== 'li') {
@@ -95,44 +89,30 @@ export const resolveInstructionLength = (
       `li length at line ${lineNumber} requires a numeric constant, got "${literal}"`
     );
   }
-  return instruction.instructionLength(0, value);
+  return instruction.instructionSize(0, value);
 };
 
 /**
- * Determine whether an operand text is a symbol reference (not a register or
- * numeric literal).
+ * Names referenced by an instruction's operands.
  *
- * @param text - Trimmed operand text.
- * @returns True if the operand names a symbol that must be relocated.
+ * @param operands - Classified operands.
+ * @returns The symbol of every address operand that names one.
  */
 const isSymbolRef = (text: string): boolean => {
-  if (text.length === 0) return false;
-  if (isRegisterText(text)) return false;
-  const op = parseOperator(text);
-  if (op) {
-    // If inner is numeric literal, treat as constant, not a symbol reference.
-    return parseIntegerLiteral(op.inner) === null;
-  }
-  return parseIntegerLiteral(text) === null;
+  // In `offset(base)` only the offset can name a symbol; the base is a register.
+  const offsetBase = OFFSET_BASE_OPERAND.exec(text);
+  const candidate = (offsetBase ? offsetBase[1]! : text).trim();
+  if (candidate.length === 0) return false;
+  if (isRegisterText(candidate)) return false;
+  const op = parseOperator(candidate);
+  if (op) return parseIntegerLiteral(op.inner) === null;
+  return parseIntegerLiteral(candidate) === null;
 };
 
-/**
- * Collect symbol reference texts from an instruction's operand list.
- *
- * @param operands - Individual operand texts.
- * @returns Every operand text that is a symbol reference.
- */
-export const collectReferences = (operands: readonly string[]): string[] => {
-  const refs: string[] = [];
-  for (const op of operands) {
-    // For address operands like `offset(base)`, check both parts.
-    // The base is always a register. The offset may be a symbol.
-    if (isSymbolRef(op)) {
-      refs.push(op);
-    }
-  }
-  return refs;
-};
+const collectReferences = (operands: readonly Operand[]): readonly string[] =>
+  operands.flatMap((operand) =>
+    operand.type === 'address' && operand.label !== null ? [operand.label] : []
+  );
 
 /**
  * Extract candidate text from an operand for symbol resolution.
@@ -218,6 +198,30 @@ const zeroAddressOperand = (operand: string): string => {
  * Process a single encoder argument that is a symbol reference, returning
  * relocation type and inner symbol name, or null if the operand is not a symbol reference.
  */
+// Relocation type implied by a `%hi`/`%lo`/`%pcrel_*` operator.  The `_S` forms
+// apply to store-style address args, the `_I` forms to everything else.
+const OPERATOR_RELOCATION: Readonly<
+  Record<string, { readonly address: number; readonly number: number }>
+> = {
+  hi: { address: R_RISCV_HI20, number: R_RISCV_HI20 },
+  pcrel_hi: { address: R_RISCV_PCREL_HI20, number: R_RISCV_PCREL_HI20 },
+  lo: { address: R_RISCV_LO12_S, number: R_RISCV_LO12_I },
+  pcrel_lo: { address: R_RISCV_PCREL_LO12_S, number: R_RISCV_PCREL_LO12_I },
+};
+
+// Relocation type implied by an encoder argument's address part, when the
+// operand itself carries no operator.
+const ADDRESS_PART_RELOCATION: Readonly<Record<string, number>> = {
+  branchOffsetHigh: R_RISCV_BRANCH,
+  branchOffsetLow: R_RISCV_BRANCH,
+  cBranchOffsetHigh: R_RISCV_BRANCH,
+  cBranchOffsetLow: R_RISCV_BRANCH,
+  jumpOffset: R_RISCV_JAL,
+  offsetHigh: R_RISCV_LO12_S,
+  offsetLow: R_RISCV_LO12_S,
+  offset: R_RISCV_LO12_I,
+};
+
 const processEncoderArgForRelocation = (
   encArg: Extract<
     InstructionSignature['encoderSignature'][number],
@@ -226,14 +230,27 @@ const processEncoderArgForRelocation = (
   opText: string,
   written: string,
   mnemonic: string,
-  lineNumber: number,
-  instruction: InstructionEntry
+  lineNumber: number
 ): { readonly relocType: number; readonly innerSymbol: string } | null => {
   const candidateText = extractCandidateText(opText, encArg);
   if (candidateText === null) return null;
   const op = parseOperator(candidateText);
   const innerSymbol = op ? op.inner : candidateText;
-  const relocType = relocationTypeForArg(encArg, candidateText, instruction, mnemonic);
+
+  // An explicit relocationType wins; otherwise the operator written in the
+  // operand decides, and failing that the encoder argument's address part.
+  let relocType = encArg.relocationType;
+  if (relocType === undefined && op) {
+    const byOperator = OPERATOR_RELOCATION[op.operator]!;
+    relocType = encArg.type === 'address' ? byOperator.address : byOperator.number;
+  }
+  if (relocType === undefined && encArg.type === 'address') {
+    relocType = ADDRESS_PART_RELOCATION[encArg.addressPart] ?? R_RISCV_LO12_I;
+  }
+  if (relocType === undefined) {
+    relocType = mnemonic === 'lui' || mnemonic === 'auipc' ? R_RISCV_HI20 : R_RISCV_LO12_I;
+  }
+
   validateOperator(op, relocType, mnemonic, written, lineNumber);
   return { relocType, innerSymbol };
 };
@@ -242,7 +259,6 @@ const processEncoderArgForRelocation = (
  * Collect relocation specifications for a single instruction line, along with
  * the operand list with symbol operands replaced by zero placeholders.
  *
- * @param instruction - Instruction entry from INSTRUCTION_MAP.
  * @param signature - Matching instruction signature.
  * @param operandList - Trimmed operand strings.
  * @param written - Source spelling of the mnemonic.
@@ -251,8 +267,7 @@ const processEncoderArgForRelocation = (
  * @param locationCounter - Current byte address.
  * @returns The relocation specifications and zero-substituted operands.
  */
-export const collectRelocationsForLine = (
-  instruction: InstructionEntry,
+const collectRelocationsForLine = (
   signature: InstructionSignature,
   operandList: readonly string[],
   written: string,
@@ -279,14 +294,7 @@ export const collectRelocationsForLine = (
       InstructionSignature['encoderSignature'][number],
       { readonly type: 'address' | 'number' }
     >;
-    const result = processEncoderArgForRelocation(
-      arg,
-      opText,
-      written,
-      mnemonic,
-      lineNumber,
-      instruction
-    );
+    const result = processEncoderArgForRelocation(arg, opText, written, mnemonic, lineNumber);
     if (result === null) continue;
     const key = `${opIndex}:${result.relocType}`;
     if (processedRelocKeys.has(key)) continue;
@@ -313,4 +321,64 @@ export const collectRelocationsForLine = (
     subOffset += 4;
   }
   return { relocations, modifiedOperands };
+};
+
+/**
+ * Resolve the size, relocations, and encoder operands of one instruction.
+ *
+ * @param mnemonic - Lowercased mnemonic.
+ * @param operands - Classified operands.
+ * @param address - Address of the instruction's first byte.
+ * @param section - Section the instruction appears in.
+ * @param line - Source line for error context.
+ * @returns The instruction's size, relocations, and encoder operands.
+ * @throws Error if a required extension is missing or an operand is invalid.
+ */
+export const placeInstruction = (
+  mnemonic: string,
+  operands: readonly Operand[],
+  address: number,
+  section: string,
+  line: number
+): InstructionPlacement => {
+  // parseInstruction already rejected an unknown mnemonic.
+  const entry = INSTRUCTION_MAP.get(mnemonic)!;
+
+  const texts = operands.map((operand) => operand.text);
+  const signature = selectSignature(entry.signatures, texts);
+  if (signature === undefined) {
+    throw new Error(`Wrong number of operands for "${mnemonic}" at line ${line}`);
+  }
+  const size = resolveInstructionSize(entry, mnemonic, mnemonic, texts, line);
+  const { relocations, modifiedOperands } = collectRelocationsForLine(
+    signature,
+    texts,
+    mnemonic,
+    mnemonic,
+    line,
+    address
+  );
+
+  return {
+    size,
+    signature,
+    operands: texts,
+    modifiedOperands,
+    references: collectReferences(operands),
+    relocations: relocations.map((relocation) => ({ ...relocation, section })),
+    compressed: size === 2,
+  };
+};
+
+/**
+ * Reject an instruction that cannot appear in the current section.
+ *
+ * @param section - Section the instruction appears in.
+ * @param source - Location of the statement, for error messages.
+ * @throws Error if instructions are not allowed in that section.
+ */
+export const assertInstructionAllowed = (section: string, source: SourceLocation): void => {
+  if (section === '.bss') {
+    throw new Error(`${source.name}:${source.line}: instructions are not allowed in .bss`);
+  }
 };

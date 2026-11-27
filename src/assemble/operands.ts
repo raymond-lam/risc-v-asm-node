@@ -14,56 +14,12 @@
  * limitations under the License.
  */
 
-// Generic operand resolution for metadata-driven assembly.  This module has no
-// mnemonic-specific logic: every operand value is derived purely from the
-// InstructionSignature's encoder signature.
+// Encoder-side operand resolution.  Every value is derived from the selected
+// InstructionSignature; this module contains no source statement parsing.
 
-import { parseIntegerLiteral, parseOperator } from '#parse';
-
-export type InstructionSignature = {
-  readonly sourceSignature: readonly ('register' | 'number' | 'address')[];
-  readonly encoderSignature: readonly (
-    | { readonly type: 'constant'; readonly value: number }
-    | { readonly type: 'generatedLabel'; readonly sourceOperand: number }
-    | { readonly type: 'register'; readonly sourceOperand: number }
-    | { readonly type: 'number'; readonly sourceOperand: number; readonly relocationType?: number }
-    | {
-        readonly type: 'numberPart';
-        readonly sourceOperand: number;
-        readonly bits: readonly [number, number];
-        readonly signed: boolean;
-        readonly nonzero?: boolean;
-      }
-    | {
-        readonly type: 'address';
-        readonly sourceOperand: number;
-        readonly addressPart:
-          | 'base'
-          | 'offset'
-          | 'offsetHigh'
-          | 'offsetLow'
-          | 'branchOffsetHigh'
-          | 'branchOffsetLow'
-          | 'jumpOffset'
-          | 'cOffsetHiWord'
-          | 'cOffsetLoWord'
-          | 'cOffsetHiDouble'
-          | 'cOffsetLoDouble'
-          | 'cOffsetSpWord'
-          | 'cOffsetSpDouble'
-          | 'cOffsetSpWordHi'
-          | 'cOffsetSpWordLo'
-          | 'cOffsetSpDoubleHi'
-          | 'cOffsetSpDoubleLo'
-          | 'cStackAdjustHi'
-          | 'cStackAdjustLo'
-          | 'cBranchOffsetHigh'
-          | 'cBranchOffsetLow';
-        readonly relative: boolean;
-        readonly relocationType?: number;
-      }
-  )[];
-};
+import { parseIntegerLiteral } from '#utils/integer';
+import { parseOperator, resolveRegister } from '#parse';
+import type { InstructionSignature } from '#instructions';
 
 type EncodeContext = Readonly<{
   address: number;
@@ -74,42 +30,6 @@ type EncodeContext = Readonly<{
 // Match offset(base): group 1 is the possibly empty offset text before '(';
 // group 2 is the nonempty base text inside parentheses. Nested parentheses are rejected.
 const OFFSET_BASE_OPERAND = /^(.*)\(([^()]+)\)$/;
-
-const REGISTERS = new Map<string, number>([
-  ['zero', 0],
-  ['ra', 1],
-  ['sp', 2],
-  ['gp', 3],
-  ['tp', 4],
-  ['t0', 5],
-  ['t1', 6],
-  ['t2', 7],
-  ['s0', 8],
-  ['fp', 8],
-  ['s1', 9],
-  ['a0', 10],
-  ['a1', 11],
-  ['a2', 12],
-  ['a3', 13],
-  ['a4', 14],
-  ['a5', 15],
-  ['a6', 16],
-  ['a7', 17],
-  ['s2', 18],
-  ['s3', 19],
-  ['s4', 20],
-  ['s5', 21],
-  ['s6', 22],
-  ['s7', 23],
-  ['s8', 24],
-  ['s9', 25],
-  ['s10', 26],
-  ['s11', 27],
-  ['t3', 28],
-  ['t4', 29],
-  ['t5', 30],
-  ['t6', 31],
-]);
 
 /**
  * Validate a compressed load/store offset.
@@ -142,80 +62,6 @@ const validateCompressedOffset = (
         `${minShifted << scaling}..${maxShifted << scaling}`
     );
   }
-};
-
-/**
- * Resolve a register name to its number.
- *
- * @param text - Register spelling such as `x0`, `a0`, or an ABI alias.
- * @returns The register number, or zero for an unknown register.
- */
-/**
- * Determine whether text names a valid register (x0–x31 or ABI alias).
- *
- * @param text - Potential register spelling.
- * @returns True if the text is a register name.
- */
-export const isRegisterText = (text: string): boolean => {
-  const normalized = text.toLowerCase();
-  return /^x(?:[0-9]|[12][0-9]|3[01])$/.test(normalized) || REGISTERS.has(normalized);
-};
-
-/**
- * Determine whether one operand text can be read as a signature operand type.
- *
- * Compatibility breaks ties between signatures of equal arity: `c.swsp a0,
- * 4(sp)` must select the `['register', 'address']` variant instead of the raw
- * `['number', 'number']` variant, which would silently encode two zeros.
- *
- * Only a bare register is incompatible with `address`: every other token is a
- * branch target, symbol, `%hi()`/`%lo()` operator, or `offset(base)` form, so
- * an unknown base register is still rejected by address resolution rather than
- * falling through to an unrelated signature.
- *
- * @param type - Operand meaning declared by the signature.
- * @param text - Raw operand text from the source line.
- * @returns True if the text fits that operand type.
- */
-const isCompatibleOperand = (
-  type: InstructionSignature['sourceSignature'][number],
-  text: string
-): boolean => {
-  // A register name is never a literal, symbol, or %hi()/%lo() operand.
-  const isRegister = isRegisterText(text);
-  return type === 'register' ? isRegister : !isRegister;
-};
-
-/**
- * Select the signature variant that matches a line's operands.
- *
- * Candidates are first narrowed by operand count, then by operand shape; the
- * first arity match is returned when no shape fits, so callers keep reporting
- * an operand-count error for genuinely wrong operand lists.
- *
- * @param signatures - Signature variants of one mnemonic, in declaration order.
- * @param operands - Raw operand texts.
- * @returns The selected signature, or undefined when no variant has that arity.
- */
-export const selectSignature = (
-  signatures: readonly InstructionSignature[],
-  operands: readonly string[]
-): InstructionSignature | undefined => {
-  const candidates = signatures.filter((s) => s.sourceSignature.length === operands.length);
-  return (
-    candidates.find((s) =>
-      s.sourceSignature.every((type, index) => isCompatibleOperand(type, operands[index]!))
-    ) ?? candidates[0]
-  );
-};
-
-const resolveRegister = (text: string): number => {
-  const normalized = text.toLowerCase();
-  // Match x0 through x31: one digit, 10-29, or 30-31.
-  if (/^x(?:[0-9]|[12][0-9]|3[01])$/.test(normalized)) {
-    return Number(normalized.slice(1));
-  }
-  return REGISTERS.get(normalized) ?? 0;
 };
 
 /**

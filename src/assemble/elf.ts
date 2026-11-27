@@ -17,9 +17,9 @@
 /* oxlint-disable func-style -- The export-default const uses a named arrow function. */
 /* oxlint-disable complexity -- computeSectionLayout and computeElfParts are inherently complex state machines for ELF layout */
 
-import type { RelocationSpec } from '#relocations';
-import { SECTION_DEFAULTS, SECTION_NAMES } from '#layout';
-import type { LayoutSummary, SectionState, SymbolInfo, SymbolReference } from '#layout';
+import type { RelocationSpec } from '#parse';
+import type { LayoutSummary, SectionInfo, SymbolInfo } from '#assemble/layout';
+import { SECTION_ORDER, TEXT_SECTION, sectionDefaultAlignment } from '#assemble/layout';
 import { bytes16, bytes32, bytes64 } from '#utils/bytes';
 
 // ---------------------------------------------------------------------------
@@ -252,23 +252,17 @@ type SymMeta = {
  */
 const buildSymEntries = (
   symbols: ReadonlyMap<string, SymbolInfo>,
-  references: readonly SymbolReference[],
   globalLabels: ReadonlySet<string>,
   sectionIndexMap: ReadonlyMap<string, number>
 ): SymMeta[] => {
-  // Names mentioned but never defined: referenced by an operand, or declared
-  // .globl without a matching label.
-  const undefinedNames = new Set<string>();
-  for (const ref of references) {
-    if (!symbols.has(ref.symbol)) undefinedNames.add(ref.symbol);
-  }
-  for (const name of globalLabels) {
-    if (!symbols.has(name)) undefinedNames.add(name);
-  }
-
   const locals: SymMeta[] = [];
   const globals: SymMeta[] = [];
   for (const [name, info] of symbols) {
+    // No address means the name was only referenced, so it stays undefined.
+    if (info.address === null) {
+      globals.push({ name, value: 0, shndx: SHN_UNDEF, isGlobal: true });
+      continue;
+    }
     const entry: SymMeta = {
       name,
       value: info.address,
@@ -280,8 +274,9 @@ const buildSymEntries = (
   }
   locals.sort((a, b) => a.name.localeCompare(b.name));
 
-  for (const name of undefinedNames) {
-    globals.push({ name, value: 0, shndx: SHN_UNDEF, isGlobal: true });
+  // A .globl may name something the source never mentions at all.
+  for (const name of globalLabels) {
+    if (!symbols.has(name)) globals.push({ name, value: 0, shndx: SHN_UNDEF, isGlobal: true });
   }
   globals.sort((a, b) => a.name.localeCompare(b.name));
 
@@ -388,12 +383,12 @@ const RELA_SECTION_DEFS = [
 
 /** Metadata sections (always present). */
 /** Default state for content sections that may be absent from sectionStates. */
-const defaultSectionState = (name: string, hasCompressed: boolean): SectionState => {
-  const fallback = SECTION_DEFAULTS.find((section) => section.name === name)?.alignment ?? 1;
+const defaultSectionInfo = (name: string, hasCompressed: boolean): SectionInfo => {
+  const fallback = sectionDefaultAlignment(name);
   return {
     name,
     size: 0,
-    alignment: name === '.text' && hasCompressed ? 2 : fallback,
+    alignment: name === TEXT_SECTION && hasCompressed ? 2 : fallback,
     relocations: [],
   };
 };
@@ -416,7 +411,7 @@ type SectionLayoutEntry = Readonly<{
 }>;
 
 const computeSectionLayout = (
-  sections: ReadonlyMap<string, SectionState>,
+  sections: ReadonlyMap<string, SectionInfo>,
   symtabSize: number,
   strtabSize: number,
   shstrtabSize: number,
@@ -448,7 +443,13 @@ const computeSectionLayout = (
   for (const def of RELA_SECTION_DEFS) {
     if (relaSizes.has(def.rela)) relaCount++;
   }
-  const symIndex = 1 + SECTION_NAMES.length + relaCount;
+  // Conventional sections are always emitted; any extra section the source
+  // defined follows them.
+  const contentNames = [
+    ...SECTION_ORDER,
+    ...[...sections.keys()].filter((name) => !SECTION_ORDER.includes(name)),
+  ];
+  const symIndex = 1 + contentNames.length + relaCount;
   const strIndex = symIndex + 1;
   const shstrIndex = strIndex + 1;
   const attrIndex = emitAttributes ? shstrIndex + 1 : 0;
@@ -467,21 +468,25 @@ const computeSectionLayout = (
     offset: 0,
   });
 
-  // 1-4: Content sections
-  for (const name of SECTION_NAMES) {
-    const state = sections.get(name) ?? defaultSectionState(name, hasCompressed);
+  // 1-N: Content sections
+  for (const name of contentNames) {
+    const state = sections.get(name) ?? defaultSectionInfo(name, hasCompressed);
     const index = entries.length;
     indexMap.set(name, index);
     const type = name === '.bss' ? SHT_NOBITS : SHT_PROGBITS;
     const flags =
-      name === '.text'
+      name === TEXT_SECTION
         ? SHF_ALLOC | SHF_EXECINSTR
         : name === '.data' || name === '.bss'
           ? SHF_ALLOC | SHF_WRITE
           : SHF_ALLOC;
     // Compressed .text always uses alignment 2.
     const addralign =
-      name === '.text' && hasCompressed ? 2 : state.alignment !== 0 ? state.alignment : 4;
+      name === TEXT_SECTION && hasCompressed
+        ? 2
+        : state.alignment !== 0
+          ? state.alignment
+          : sectionDefaultAlignment(name);
     entries.push({
       name,
       type,
@@ -692,17 +697,12 @@ type ElfParts = Readonly<{
  * ELF-specific section types and flags are derived here from each section's
  * name; the layout summary itself carries no object-format details.
  *
- * @param summary - Per-section metadata, references, and flags from pass 1.
- * @param symbols - Merged label and --defsym symbol definitions.
+ * @param summary - Sections, symbols, and flags from pass 1.
  * @param marchAttr - Whether to emit .riscv.attributes section.
  * @returns Pre-computed ELF parts.
  */
-export const computeElfParts = (
-  summary: LayoutSummary,
-  symbols: ReadonlyMap<string, SymbolInfo>,
-  marchAttr?: boolean
-): ElfParts => {
-  const { sections, references, globalLabels, hasCompressed } = summary;
+export const computeElfParts = (summary: LayoutSummary, marchAttr?: boolean): ElfParts => {
+  const { sections, globalLabels, hasCompressed } = summary;
   const emitAttributes = marchAttr === true;
 
   // Build .riscv.attributes content if requested.
@@ -729,6 +729,8 @@ export const computeElfParts = (
   allNames.add('.strtab');
   allNames.add('.shstrtab');
   if (emitAttributes) allNames.add('.riscv.attributes');
+  // Any extra section the source defined also needs a name in .shstrtab.
+  for (const name of sections.keys()) allNames.add(name);
 
   const shstrResult = buildShstrtab([...allNames].sort());
   const shstrData = shstrResult.table;
@@ -748,7 +750,7 @@ export const computeElfParts = (
   );
 
   // Build symbol table entries.
-  const symEntries = buildSymEntries(symbols, references, globalLabels, indexMap);
+  const symEntries = buildSymEntries(summary.symbols, globalLabels, indexMap);
 
   // Build symbol-name → sym-index map.
   const symIdx = new Map<string, number>();

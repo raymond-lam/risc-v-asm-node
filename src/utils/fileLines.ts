@@ -18,19 +18,25 @@
 
 import { createReadStream } from 'node:fs';
 import { createInterface } from 'node:readline/promises';
+import type { SourceLine } from '#utils/sourceLine';
 
 /**
- * Yield lines from each input file in order, closing streams after use.
+ * Yield lines from each input file in order, closing streams after use.  Each
+ * line records its file path and its one-based line number.
  *
  * @param filePaths - File paths to read.
  * @yields Lines from each file.
  */
-const fileLines = async function* (filePaths: readonly string[]): AsyncGenerator<string> {
+const fileLines = async function* (filePaths: readonly string[]): AsyncGenerator<SourceLine> {
   for (const file of filePaths) {
     const stream = createReadStream(file);
     const lines = createInterface({ input: stream, crlfDelay: Infinity });
+    let lineNumber = 0;
     try {
-      for await (const line of lines) yield line;
+      for await (const line of lines) {
+        lineNumber += 1;
+        yield { text: line, source: { name: file, line: lineNumber } };
+      }
     } finally {
       lines.close();
       stream.destroy();

@@ -1,35 +1,18 @@
-// Streaming source parser.  `statements` turns a stream of source lines into a
-// stream of source statements.  It knows only what a statement says, not where it
-// goes: no section tracking, no address arithmetic, no instruction encoding.
-// Those belong to later stages.
-//
-// Every input line carries the file it came from and its line number in it,
-// and every statement carries the location of the line it starts on.  That makes
-// diagnostics point at a real file:line even when the input interleaves several
-// files.
-//
-// Supported statement forms:
-//   - instructions and pseudo-instructions, validated against INSTRUCTION_MAP,
-//     with each operand classified as a register, a number, or an address
-//   - assembler directives, validated against KNOWN_DIRECTIVES
-//   - label definitions, named (`loop:`) or numeric local (`1:`), referenced
-//     elsewhere as `1b` and `1f`
-//   - `;` separating several statements on one line
-//   - a trailing `\` continuing a statement onto the next line
-//
-// Anything else is rejected rather than forwarded, because a statement whose
-// meaning we cannot implement produces a plausible-looking object that is quietly
-// wrong.  Symbol assignments (`SIZE = 64`) would need gas's expression grammar;
-// `.if` and `.macro` would change which statements exist at all.
-//
-// A label-only line produces no statement of its own.  Its labels accumulate and
-// attach to the next directive or instruction, because several labels stacked
-// above one statement all resolve to its address.
-//
-// Casing is normalized where the language is case-insensitive: mnemonics and
-// directive names are folded to lower case.  Label names and arguments are left
-// exactly as written, because symbols are case-sensitive and telling a register
-// from a symbol requires the instruction table.
+/*
+ * Copyright 2026 Raymond Lam
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
 
 /* oxlint-disable func-style -- Async generators cannot be written as arrow functions. */
 
@@ -37,10 +20,17 @@
 // the section to switch to, exported symbol names, an alignment in bytes, data
 // elements with their size and operands, or decoded string contents.
 
-import { parseIntegerLiteral } from '#parse';
-import { SYMBOL_OFFSET_PATTERN, SYMBOL_PATTERN } from '#statements/labels';
-import type { SourceLocation } from '#statements/parse';
+import { parseIntegerLiteral } from '#utils/integer';
+import type { RelocationSpec } from '#parse/relocation';
+import { SYMBOL_OFFSET_PATTERN, SYMBOL_PATTERN } from '#parse/labels';
+import type { SourceLocation } from '#utils/sourceLine';
 import { decodeString } from '#utils/string';
+
+/** Absolute relocation emitted for a four-byte data element. */
+const R_RISCV_32 = 1;
+
+/** Absolute relocation emitted for an eight-byte data element. */
+const R_RISCV_64 = 2;
 
 /** One element of a data directive: a literal, or a symbol plus a constant offset. */
 
@@ -77,15 +67,11 @@ export type DirectiveStatement =
   // Section selection: `.text`, `.data`, `.rodata`, `.bss`.
   | Readonly<{
       kind: 'directive';
-      labels: readonly string[];
-      source: SourceLocation;
       name: SectionSwitchName;
     }>
   // `.section NAME[, "FLAGS"[, @TYPE]]`.
   | Readonly<{
       kind: 'directive';
-      labels: readonly string[];
-      source: SourceLocation;
       name: '.section';
       section: string;
       /** Raw flag letters such as `ax`, or null when none were given. */
@@ -96,16 +82,12 @@ export type DirectiveStatement =
   // `.globl` and `.global`: symbols to export with default visibility.
   | Readonly<{
       kind: 'directive';
-      labels: readonly string[];
-      source: SourceLocation;
       name: '.globl' | '.global';
       symbols: readonly string[];
     }>
   // `.align` and `.p2align`: alignment expressed as a power-of-two exponent.
   | Readonly<{
       kind: 'directive';
-      labels: readonly string[];
-      source: SourceLocation;
       name: '.align' | '.p2align';
       /** Exponent as written. */
       exponent: number;
@@ -119,8 +101,6 @@ export type DirectiveStatement =
   // `.balign`: alignment expressed directly in bytes.
   | Readonly<{
       kind: 'directive';
-      labels: readonly string[];
-      source: SourceLocation;
       name: '.balign';
       alignment: number;
       fill: number | null;
@@ -129,8 +109,6 @@ export type DirectiveStatement =
   // Fixed-width data: `.byte`, `.half`, `.word`, `.dword`, and their aliases.
   | Readonly<{
       kind: 'directive';
-      labels: readonly string[];
-      source: SourceLocation;
       name: DataDirectiveName;
       /** Bytes per element. */
       elementSize: number;
@@ -139,8 +117,6 @@ export type DirectiveStatement =
   // NUL-terminated strings, already decoded from their source escapes.
   | Readonly<{
       kind: 'directive';
-      labels: readonly string[];
-      source: SourceLocation;
       name: '.string' | '.asciz';
       /** Decoded contents; a terminating NUL is implied, not included. */
       strings: readonly string[];
@@ -148,8 +124,6 @@ export type DirectiveStatement =
   // Reserved space.
   | Readonly<{
       kind: 'directive';
-      labels: readonly string[];
-      source: SourceLocation;
       name: '.zero' | '.space';
       size: number;
       fill: number | null;
@@ -168,6 +142,53 @@ const ELEMENT_SIZES: Readonly<Record<DataDirectiveName, number>> = {
   '.dword': 8,
   '.quad': 8,
   '.8byte': 8,
+};
+
+// Directives that may appear in .bss, which holds no bytes in the file.
+
+export const BSS_DIRECTIVES: ReadonlySet<string> = new Set([
+  '.zero',
+  '.space',
+  '.align',
+  '.p2align',
+  '.balign',
+  '.globl',
+  '.global',
+  '.section',
+  '.text',
+  '.data',
+  '.rodata',
+  '.bss',
+]);
+
+/**
+ * Reject a start address that is not a nonnegative safe integer.
+ *
+ * @param startAddress - Address assigned to the first `.text` byte.
+ * @throws Error if the address is negative, fractional, or out of range.
+ */
+export const assertStartAddress = (startAddress: number): void => {
+  if (!Number.isSafeInteger(startAddress) || startAddress < 0) {
+    throw new Error(`startAddress must be a nonnegative safe integer, got ${startAddress}`);
+  }
+};
+
+/**
+ * Reject a directive that cannot appear in the current section.
+ *
+ * @param name - Lowercased directive name.
+ * @param section - Section the directive appears in.
+ * @param source - Location of the statement, for error messages.
+ * @throws Error if the directive is not allowed in that section.
+ */
+export const assertDirectiveAllowed = (
+  name: string,
+  section: string,
+  source: SourceLocation
+): void => {
+  if (section === '.bss' && !BSS_DIRECTIVES.has(name)) {
+    throw new Error(`${source.name}:${source.line}: "${name}" is not allowed in .bss`);
+  }
 };
 
 /**
@@ -352,20 +373,22 @@ const symbolFields = (
  *
  * @param token - Directive as written, including its leading dot.
  * @param texts - Operand texts.
- * @param labels - Labels accumulated for this statement.
  * @param source - Location of the line the statement starts on.
  * @returns The parsed directive statement.
  * @throws Error if the directive is not implemented or an operand is invalid.
  */
 
+// A symbol assignment statement: an identifier, a single `=`, then an expression.
+// The lookahead rejects `==`, which belongs to an expression rather than a
+// statement.  Matched only so it can be reported, never emitted.
+export const ASSIGNMENT_PATTERN = /^([A-Za-z_.$][A-Za-z0-9_.$]*)\s*=(?!=)\s*(\S.*)$/;
 export const parseDirective = (
   token: string,
   texts: readonly string[],
-  labels: readonly string[],
   source: SourceLocation
 ): DirectiveStatement => {
   const name = token.toLowerCase();
-  const base = { kind: 'directive', labels, source } as const;
+  const base = { kind: 'directive' } as const;
 
   if (isSectionSwitch(name)) {
     if (texts.length > 0) {
@@ -414,4 +437,106 @@ export const parseDirective = (
     default:
       throw new Error(`${source.name}:${source.line}: unsupported directive "${token}"`);
   }
+};
+
+/** What one directive contributes to its section. */
+export type DirectivePlacement = Readonly<{
+  /** Bytes the directive itself occupies, excluding alignment padding. */
+  size: number;
+  relocations: readonly RelocationSpec[];
+  /** Byte boundary an alignment directive requests, or 0 when none. */
+  alignment: number;
+}>;
+
+/**
+ * Bytes an alignment directive requests, or 0 for anything else.
+ *
+ * @param directive - Directive statement.
+ * @returns The requested byte boundary, or 0.
+ */
+const requestedAlignment = (directive: DirectiveStatement): number =>
+  directive.name === '.align' || directive.name === '.p2align' || directive.name === '.balign'
+    ? directive.alignment
+    : 0;
+
+/**
+ * Resolve the size, relocations, and requested alignment of one directive.
+ *
+ * @param directive - Directive statement.
+ * @param section - Section the directive appears in.
+ * @param address - Address of the directive's first byte.
+ * @param line - Source line for error context.
+ * @returns The directive's size, relocations, and requested alignment.
+ * @throws Error if the directive names a section this assembler does not emit.
+ */
+export const placeDirective = (
+  directive: DirectiveStatement,
+  section: string,
+  address: number,
+  line: number
+): DirectivePlacement => {
+  const alignment = requestedAlignment(directive);
+
+  if (directive.name === '.section') {
+    // Any section name is accepted; only the walk decides what gets emitted.
+    return { size: 0, relocations: [], alignment };
+  }
+  if (directive.name === '.zero' || directive.name === '.space') {
+    return { size: directive.size, relocations: [], alignment };
+  }
+  if (directive.name === '.string' || directive.name === '.asciz') {
+    const encoder = new TextEncoder();
+    const size = directive.strings.reduce(
+      (total, text) => total + encoder.encode(text).length + 1,
+      0
+    );
+    return { size, relocations: [], alignment };
+  }
+  if (!('elementSize' in directive)) {
+    // Section switches, visibility declarations, and alignment take no bytes here.
+    return { size: 0, relocations: [], alignment };
+  }
+
+  // Fixed-width data: each element is `elementSize` bytes, and a symbol element
+  // needs an absolute relocation of matching width.
+  const elementSize = directive.elementSize;
+  const limit = 1n << BigInt(elementSize * 8);
+  const relocations: RelocationSpec[] = [];
+  directive.operands.forEach((operand, index) => {
+    if (operand.kind === 'number') {
+      // Accept the signed minimum through the unsigned maximum of the element.
+      if (operand.value < -(limit >> 1n) || operand.value >= limit) {
+        throw new Error(
+          `value ${operand.value} does not fit in ${elementSize} byte(s) at line ${line}`
+        );
+      }
+      return;
+    }
+    relocations.push({
+      offset: address + index * elementSize,
+      section,
+      type: elementSize === 8 ? R_RISCV_64 : R_RISCV_32,
+      symbolName: operand.name,
+      addend: Number(operand.offset),
+    });
+  });
+  return { size: directive.operands.length * elementSize, relocations, alignment };
+};
+/**
+ * Resolve the section a directive selects, if it selects one.
+ *
+ * @param directive - Directive statement.
+ * @returns The selected section name, or null when the directive is not a switch.
+ */
+export const switchedSection = (directive: DirectiveStatement): string | null => {
+  if (directive.name === '.section') return directive.section;
+  if (
+    directive.name === '.text' ||
+    directive.name === '.data' ||
+    directive.name === '.rodata' ||
+    directive.name === '.bss'
+  ) {
+    return directive.name;
+  }
+  return null;
 };

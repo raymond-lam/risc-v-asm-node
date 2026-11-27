@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { resolveOperands, selectSignature } from '#instructions';
+import { resolveOperands } from '#assemble/operands';
 import type { InstructionSignature } from '#instructions';
 
 const emptySymbols = new Map<string, number>();
@@ -326,53 +326,4 @@ test('resolveAddress malformed text with addressPart base returns 0', () => {
   };
   const result = resolveOperands(['x2'], badBaseSig, noContext);
   assert.strictEqual(result[0], 0);
-});
-
-// ── signature selection ──
-
-const rawNumberSig: InstructionSignature = {
-  sourceSignature: ['number', 'number'],
-  encoderSignature: [
-    { type: 'number', sourceOperand: 0 },
-    { type: 'number', sourceOperand: 1 },
-  ],
-};
-const storeSpSig: InstructionSignature = {
-  sourceSignature: ['register', 'address'],
-  encoderSignature: [
-    { type: 'register', sourceOperand: 0 },
-    { type: 'address', sourceOperand: 1, addressPart: 'cOffsetSpWord', relative: false },
-  ],
-};
-
-test('selectSignature prefers the register/address form over the raw number form', () => {
-  const selected = selectSignature([rawNumberSig, storeSpSig], ['a0', '4(sp)']);
-  assert.strictEqual(selected, storeSpSig);
-});
-
-test('selectSignature keeps the raw number form for register-free operands', () => {
-  const selected = selectSignature([rawNumberSig, storeSpSig], ['10', '4']);
-  assert.strictEqual(selected, rawNumberSig);
-});
-
-test('selectSignature treats an offset(base) operand as compatible with address', () => {
-  const addressSig: InstructionSignature = {
-    sourceSignature: ['address'],
-    encoderSignature: [
-      { type: 'address', sourceOperand: 0, addressPart: 'offset', relative: false },
-    ],
-  };
-  assert.strictEqual(selectSignature([addressSig], ['4(badreg)']), addressSig);
-  assert.strictEqual(selectSignature([addressSig], ['%hi(sym)']), addressSig);
-  assert.strictEqual(selectSignature([addressSig], ['sym']), addressSig);
-});
-
-test('selectSignature falls back to the first arity match when no shape fits', () => {
-  // A register is neither a raw number nor a complete address operand.
-  assert.strictEqual(selectSignature([rawNumberSig, storeSpSig], ['a0', 'sp']), rawNumberSig);
-});
-
-test('selectSignature returns undefined when no signature has that arity', () => {
-  assert.strictEqual(selectSignature([storeSpSig], []), undefined);
-  assert.strictEqual(selectSignature([storeSpSig], ['x1']), undefined);
 });

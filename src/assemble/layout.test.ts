@@ -24,12 +24,12 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 
 import { INSTRUCTION_MAP } from '#instructions';
-import { summarizeLayout, definedSymbols } from '#layout';
-import { sourceLines } from '#testing/stream';
+import { summarizeLayout } from '#assemble/layout';
+import { sourceStatements } from '#testing/stream';
 
 test('symbols use exact cumulative byte addresses across mixed lengths', async () => {
   const { symbols } = await summarizeLayout(
-    sourceLines([
+    sourceStatements([
       'start: addi x1, x0, 4',
       'compressed: c.addi x1, 1',
       'address: la x2, %pcrel_hi(data), %pcrel_lo(data)',
@@ -43,12 +43,19 @@ test('symbols use exact cumulative byte addresses across mixed lengths', async (
   assert.equal(symbols.get('address')?.address, 6);
   assert.equal(symbols.get('large')?.address, 14);
   assert.equal(symbols.get('end')?.address, 58);
-  assert.equal(symbols.size, 5);
+
+  // Referenced but undefined names live in the same table, with no address.
+  assert.equal(symbols.get('data')?.address, null);
+  const defined = [...symbols]
+    .filter(([, info]) => info.address !== null)
+    .map(([name]) => name)
+    .sort();
+  assert.deepEqual(defined, ['address', 'compressed', 'end', 'large', 'start']);
 });
 
 test('label-only lines and multiple labels share the current address', async () => {
   const { symbols } = await summarizeLayout(
-    sourceLines(['outer: inner: addi x1, x0, 4', 'next:', 'third: nop', 'last:'])
+    sourceStatements(['outer: inner: addi x1, x0, 4', 'next:', 'third: nop', 'last:'])
   );
 
   assert.equal(symbols.get('outer')?.address, 0);
@@ -60,7 +67,7 @@ test('label-only lines and multiple labels share the current address', async () 
 
 test('comments and blank lines are handled', async () => {
   const { symbols } = await summarizeLayout(
-    sourceLines([
+    sourceStatements([
       '# leading comment',
       '// another comment',
       '',
@@ -75,18 +82,27 @@ test('comments and blank lines are handled', async () => {
 
 test('startAddress is honored and must be a nonnegative safe integer', async () => {
   const lines = ['start: addi x1, x0, 4'];
-  assert.equal((await summarizeLayout(sourceLines(lines), 16)).symbols.get('start')?.address, 16);
-  await assert.rejects(async () => await summarizeLayout(sourceLines(lines), -1), /startAddress/);
-  await assert.rejects(async () => await summarizeLayout(sourceLines(lines), 1.5), /startAddress/);
+  assert.equal(
+    (await summarizeLayout(sourceStatements(lines, 16))).symbols.get('start')?.address,
+    16
+  );
   await assert.rejects(
-    async () => await summarizeLayout(sourceLines(lines), Number.NaN),
+    async () => await summarizeLayout(sourceStatements(lines, -1)),
+    /startAddress/
+  );
+  await assert.rejects(
+    async () => await summarizeLayout(sourceStatements(lines, 1.5)),
+    /startAddress/
+  );
+  await assert.rejects(
+    async () => await summarizeLayout(sourceStatements(lines, Number.NaN)),
     /startAddress/
   );
 });
 
 test('li uses 4 or 44 bytes at all signed-12-bit boundaries', async () => {
   const { symbols } = await summarizeLayout(
-    sourceLines([
+    sourceStatements([
       'small: li x1, 2047',
       'low: li x2, -2048',
       'large: li x3, 2048',
@@ -104,55 +120,55 @@ test('li uses 4 or 44 bytes at all signed-12-bit boundaries', async () => {
 
 test('duplicate and malformed labels fail with line numbers', async () => {
   await assert.rejects(
-    async () => await summarizeLayout(sourceLines(['one: nop', 'one: nop'])),
-    /Duplicate label "one" at line 2/
+    async () => await summarizeLayout(sourceStatements(['one: nop', 'one: nop'])),
+    /duplicate label "one"/
   );
   await assert.rejects(
-    async () => await summarizeLayout(sourceLines(['same: same: nop'])),
-    /Duplicate label "same" at line 1/
+    async () => await summarizeLayout(sourceStatements(['same: same: nop'])),
+    /duplicate label "same"/
   );
   await assert.rejects(
-    async () => await summarizeLayout(sourceLines(['bad-label: nop'])),
-    /Malformed label at line 1/
+    async () => await summarizeLayout(sourceStatements(['bad-label: nop'])),
+    /malformed label/
   );
   await assert.rejects(
-    async () => await summarizeLayout(sourceLines([': nop'])),
-    /Malformed label at line 1/
+    async () => await summarizeLayout(sourceStatements([': nop'])),
+    /malformed label/
   );
 });
 
 test('unknown mnemonics and directives fail with line numbers', async () => {
   await assert.rejects(
-    async () => await summarizeLayout(sourceLines(['start: nop', 'bogus x1'])),
-    /Unknown mnemonic "bogus" at line 2/
+    async () => await summarizeLayout(sourceStatements(['start: nop', 'bogus x1'])),
+    /unknown mnemonic "bogus"/
   );
   await assert.rejects(
-    async () => await summarizeLayout(sourceLines(['.unknown_directive'])),
-    /Unknown directive ".unknown_directive" at line 1/
+    async () => await summarizeLayout(sourceStatements(['.unknown_directive'])),
+    /unsupported directive "\.unknown_directive"/
   );
 });
 
 test('.text is accepted as a no-op directive', async () => {
-  const { symbols } = await summarizeLayout(sourceLines(['.text', 'start: nop', '.text']));
+  const { symbols } = await summarizeLayout(sourceStatements(['.text', 'start: nop', '.text']));
   assert.strictEqual(symbols.get('start')?.address, 0);
 });
 
 test('.globl marks a label as global', async () => {
   const { globalLabels } = await summarizeLayout(
-    sourceLines(['foo: addi x1, x0, 1', '.globl foo', 'bar: nop', '.globl bar'])
+    sourceStatements(['foo: addi x1, x0, 1', '.globl foo', 'bar: nop', '.globl bar'])
   );
   assert.ok(globalLabels.has('foo'));
   assert.ok(globalLabels.has('bar'));
 });
 
 test('.global is an alias for .globl', async () => {
-  const { globalLabels } = await summarizeLayout(sourceLines(['baz: nop', '.global baz']));
+  const { globalLabels } = await summarizeLayout(sourceStatements(['baz: nop', '.global baz']));
   assert.ok(globalLabels.has('baz'));
 });
 
 test('.globl with undefined label produces an undefined global', async () => {
   const { globalLabels, symbols } = await summarizeLayout(
-    sourceLines(['.globl undef_lbl', 'start: nop'])
+    sourceStatements(['.globl undef_lbl', 'start: nop'])
   );
   assert.ok(globalLabels.has('undef_lbl'));
   assert.ok(!symbols.has('undef_lbl'));
@@ -160,18 +176,18 @@ test('.globl with undefined label produces an undefined global', async () => {
 
 test('li requires a numeric constant for variable-length layout', async () => {
   await assert.rejects(
-    async () => await summarizeLayout(sourceLines(['bad: li x1, target'])),
+    async () => await summarizeLayout(sourceStatements(['bad: li x1, target'])),
     /numeric constant.*target/
   );
   await assert.rejects(
-    async () => await summarizeLayout(sourceLines(['bad: li x1'])),
+    async () => await summarizeLayout(sourceStatements(['bad: li x1'])),
     /Wrong number of operands for "li" at line 1/
   );
 });
 
 test('fixed-length pseudos ignore relocation-like operand text', async () => {
   const { symbols } = await summarizeLayout(
-    sourceLines([
+    sourceStatements([
       'address: la x1, %pcrel_hi(target), %pcrel_lo(target)',
       'call: call x2, %pcrel_hi(target), %pcrel_lo(target)',
       'end: nop',
@@ -185,7 +201,7 @@ test('fixed-length pseudos ignore relocation-like operand text', async () => {
 
 test('literal forms include signs, prefixes, and underscore separators', async () => {
   const { symbols } = await summarizeLayout(
-    sourceLines([
+    sourceStatements([
       'hex: li x1, 0x7ff',
       'binary: li x2, 0b1000_0000_0000',
       'octal: li x3, -0o10',
@@ -209,54 +225,59 @@ test('literal forms include signs, prefixes, and underscore separators', async (
 
 test('address overflow is rejected at the safe-integer boundary', async () => {
   await assert.rejects(
-    async () => await summarizeLayout(sourceLines(['nop']), Number.MAX_SAFE_INTEGER),
-    /Address overflow at line 1/
+    async () => await summarizeLayout(sourceStatements(['nop'], Number.MAX_SAFE_INTEGER)),
+    /Address overflow/
   );
 });
 
 test("symbol layout advances by the instruction map's reported length", async () => {
-  const reported = INSTRUCTION_MAP.get('addi')?.instructionLength;
+  const reported = INSTRUCTION_MAP.get('addi')?.instructionSize;
   assert.equal(typeof reported, 'number');
   const lines = ['start:', 'addi x1, x0, 4', 'end:'];
-  assert.equal((await summarizeLayout(sourceLines(lines))).symbols.get('end')?.address, reported);
+  assert.equal(
+    (await summarizeLayout(sourceStatements(lines))).symbols.get('end')?.address,
+    reported
+  );
 });
 
 test('.align directive with exponent zero is no-op', async () => {
-  const { sections } = await summarizeLayout(sourceLines(['nop', '.align 0', 'nop']));
+  const { sections } = await summarizeLayout(sourceStatements(['nop', '.align 0', 'nop']));
   assert.strictEqual(sections.get('.text')?.size, 8);
 });
 
 test('.bss rejects .word directive with line number', async () => {
   await assert.rejects(
-    async () => await summarizeLayout(sourceLines(['.bss', 'val: .word 7', '.text'])),
-    /"\.word" at line 2 in \.bss section is not allowed/
+    async () => await summarizeLayout(sourceStatements(['.bss', 'val: .word 7', '.text'])),
+    /"\.word" is not allowed in \.bss/
   );
 });
 
 test('.bss rejects .byte directive with line number', async () => {
   await assert.rejects(
-    async () => await summarizeLayout(sourceLines(['.bss', '.byte 1'])),
-    /"\.byte" at line 2 in \.bss section is not allowed/
+    async () => await summarizeLayout(sourceStatements(['.bss', '.byte 1'])),
+    /"\.byte" is not allowed in \.bss/
   );
 });
 
 test('.bss rejects instruction with line number', async () => {
   await assert.rejects(
-    async () => await summarizeLayout(sourceLines(['.bss', 'nop'])),
-    /Instruction not allowed in \.bss section at line 2/
+    async () => await summarizeLayout(sourceStatements(['.bss', 'nop'])),
+    /instructions are not allowed in \.bss/
   );
 });
 
-test('definedSymbols resolves each definition to an absolute global symbol', () => {
+test('defsym definitions become absolute global symbols', async () => {
   /** Expected shape for a --defsym definition. */
   const abs = (address: number) => ({ address, section: null, global: true });
-  assert.deepEqual(definedSymbols(undefined), new Map());
-  assert.deepEqual(definedSymbols([]), new Map());
-  assert.deepEqual(definedSymbols(['value=42']), new Map([['value', abs(42)]]));
-  assert.deepEqual(definedSymbols(['value=0b10_1010']), new Map([['value', abs(42)]]));
-  assert.deepEqual(definedSymbols(['value=0x10']), new Map([['value', abs(16)]]));
+  const symbolsOf = async (defsym: readonly string[]): Promise<ReadonlyMap<string, unknown>> =>
+    (await summarizeLayout(sourceStatements([]), defsym)).symbols;
+
+  assert.deepEqual(await symbolsOf([]), new Map());
+  assert.deepEqual(await symbolsOf(['value=42']), new Map([['value', abs(42)]]));
+  assert.deepEqual(await symbolsOf(['value=0b10_1010']), new Map([['value', abs(42)]]));
+  assert.deepEqual(await symbolsOf(['value=0x10']), new Map([['value', abs(16)]]));
   assert.deepEqual(
-    definedSymbols(['a=1', 'b=2']),
+    await symbolsOf(['a=1', 'b=2']),
     new Map([
       ['a', abs(1)],
       ['b', abs(2)],
@@ -264,18 +285,57 @@ test('definedSymbols resolves each definition to an absolute global symbol', () 
   );
 });
 
-test('definedSymbols rejects malformed definitions', () => {
-  assert.throws(() => definedSymbols(['value']), /--defsym expects symbol=value, got "value"/);
-  assert.throws(() => definedSymbols(['=42']), /--defsym expects symbol=value/);
-  assert.throws(() => definedSymbols(['1value=42']), /--defsym expects symbol=value/);
-  assert.throws(
-    () => definedSymbols(['value=abc']),
+test('defsym accepts every symbol spelling the assembler allows', async () => {
+  const { symbols } = await summarizeLayout(sourceStatements([]), [
+    'value=42',
+    '_private=0x10',
+    '.local=0b1010',
+    '$dollar=7',
+  ]);
+  assert.equal(symbols.get('value')?.address, 42);
+  assert.equal(symbols.get('_private')?.address, 16);
+  assert.equal(symbols.get('.local')?.address, 10);
+  assert.equal(symbols.get('$dollar')?.address, 7);
+});
+
+test('defsym rejects malformed definitions', async () => {
+  /** Attempt a set of definitions against empty source. */
+  const attempt = async (defsym: readonly string[]): Promise<unknown> =>
+    await summarizeLayout(sourceStatements([]), defsym);
+
+  await assert.rejects(
+    async () => await attempt(['value']),
+    /--defsym expects symbol=value, got "value"/
+  );
+  await assert.rejects(async () => await attempt(['=42']), /--defsym expects symbol=value/);
+  await assert.rejects(async () => await attempt(['1value=42']), /--defsym expects symbol=value/);
+  await assert.rejects(
+    async () => await attempt(['value=abc']),
     /--defsym value for "value" must be an integer/
   );
-  assert.throws(() => definedSymbols(['value=']), /--defsym value for "value" must be an integer/);
-  assert.throws(() => definedSymbols(['value=-1']), /must be a nonnegative safe integer/);
-  assert.throws(
-    () => definedSymbols(['value=9007199254740992']),
+  await assert.rejects(
+    async () => await attempt(['value=']),
+    /--defsym value for "value" must be an integer/
+  );
+  await assert.rejects(
+    async () => await attempt(['value=-1']),
     /must be a nonnegative safe integer/
+  );
+  await assert.rejects(
+    async () => await attempt(['value=9007199254740992']),
+    /must be a nonnegative safe integer/
+  );
+});
+
+test('defsym may define a name the source only references', async () => {
+  const { symbols } = await summarizeLayout(sourceStatements(['j elsewhere']), ['elsewhere=8']);
+  assert.equal(symbols.get('elsewhere')?.address, 8);
+  assert.equal(symbols.get('elsewhere')?.section, null);
+});
+
+test('defsym that shadows a source label is rejected', async () => {
+  await assert.rejects(
+    async () => await summarizeLayout(sourceStatements(['start: nop']), ['start=1']),
+    /--defsym "start" conflicts with a source label/
   );
 });

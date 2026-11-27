@@ -18,7 +18,8 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import test from 'node:test';
 
-import { INSTRUCTION_MAP, resolveOperands } from '#instructions';
+import { INSTRUCTION_MAP } from '#instructions';
+import { resolveOperands } from '#assemble/operands';
 import * as canonical from '#instructions/canonical';
 import * as pseudo from '#instructions/pseudo';
 
@@ -117,7 +118,7 @@ test('registry exactly covers canonical and primary pseudo source mnemonics', ()
   for (const [mnemonic, expected] of expectedCanonical) {
     const actual = getEntry(mnemonic);
     assert.equal(actual.encode, canonicalEncoders[expected.exportName], mnemonic);
-    assert.equal(actual.instructionLength, expected.length, mnemonic);
+    assert.equal(actual.instructionSize, expected.length, mnemonic);
   }
 
   const pseudoSource = readFileSync(new URL('./pseudo.ts', import.meta.url), 'utf8');
@@ -132,9 +133,9 @@ test('registry exactly covers canonical and primary pseudo source mnemonics', ()
     const actual = getEntry(mnemonic);
     assert.equal(actual.encode, pseudoEncoders[expected.exportName], mnemonic);
     if (expected.length === 'callable') {
-      assert.equal(typeof actual.instructionLength, 'function', mnemonic);
+      assert.equal(typeof actual.instructionSize, 'function', mnemonic);
     } else {
-      assert.equal(actual.instructionLength, expected.length, mnemonic);
+      assert.equal(actual.instructionSize, expected.length, mnemonic);
     }
   }
 
@@ -144,26 +145,26 @@ test('registry exactly covers canonical and primary pseudo source mnemonics', ()
 });
 
 test('representative canonical and pseudo lengths agree with encoded bytes', () => {
-  assert.equal(getEntry('c.addi').instructionLength, 2);
+  assert.equal(getEntry('c.addi').instructionSize, 2);
   assert.equal(getEntry('c.addi').encode(1, 0, 1).length, 2);
-  assert.equal(getEntry('cm.push').instructionLength, 2);
-  assert.equal(getEntry('addi').instructionLength, 4);
+  assert.equal(getEntry('cm.push').instructionSize, 2);
+  assert.equal(getEntry('addi').instructionSize, 4);
   assert.equal(getEntry('addi').encode(1, 0, 42).length, 4);
-  assert.equal(getEntry('nop').instructionLength, 4);
+  assert.equal(getEntry('nop').instructionSize, 4);
   assert.equal(getEntry('nop').encode().length, 4);
-  assert.equal(getEntry('la').instructionLength, 8);
+  assert.equal(getEntry('la').instructionSize, 8);
   assert.equal(getEntry('la').encode(1, 0, 0).length, 8);
-  assert.equal(getEntry('call').instructionLength, 8);
+  assert.equal(getEntry('call').instructionSize, 8);
   assert.equal(getEntry('call').encode(1, 0, 0).length, 8);
-  assert.equal(getEntry('vmsge.vx').instructionLength, 8);
+  assert.equal(getEntry('vmsge.vx').instructionSize, 8);
   assert.equal(getEntry('vmsge.vx').encode(2, 1, 3).length, 8);
 });
 
 test('li computes length from its encoder arguments at all boundaries', () => {
-  const { encode, instructionLength } = getEntry('li');
+  const { encode, instructionSize } = getEntry('li');
   assert.equal(encode, pseudo.encodeLi);
-  assert.equal(typeof instructionLength, 'function');
-  if (typeof instructionLength !== 'function') return;
+  assert.equal(typeof instructionSize, 'function');
+  if (typeof instructionSize !== 'function') return;
 
   const cases: Array<[number | bigint, number]> = [
     [-2049, 44],
@@ -176,7 +177,7 @@ test('li computes length from its encoder arguments at all boundaries', () => {
     [-0x8000000000000000n, 44],
   ];
   for (const [value, length] of cases) {
-    assert.equal(instructionLength(1, value), length);
+    assert.equal(instructionSize(1, value), length);
     assert.equal(pseudo.encodeLi(1, value).length, length);
   }
 });

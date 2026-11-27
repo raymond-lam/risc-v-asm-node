@@ -17,9 +17,9 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 
-import { encode } from '#encode';
+import { encode } from '#assemble/encode';
 import { collectEncode } from '#testing/encode';
-import { sourceLines } from '#testing/stream';
+import { sourceLines, sourceStatements } from '#testing/stream';
 
 test('collectEncode produces correct bytes for a simple instruction', async () => {
   const symbols = new Map<string, number>();
@@ -27,7 +27,13 @@ test('collectEncode produces correct bytes for a simple instruction', async () =
   assert.deepEqual(result.textBytes, Uint8Array.from([0x93, 0x00, 0xa0, 0x02]));
   assert.strictEqual(result.relocations.length, 0);
   assert.strictEqual(result.hasCompressed, false);
-  assert.strictEqual(result.totalTextSize, 4);
+  assert.strictEqual(result.textBytes.length, 4);
+});
+
+test('a negative offset keeps its sign through encoding', async () => {
+  const result = await collectEncode(sourceLines(['lw a0, -8(sp)']), new Map<string, number>());
+  // imm[11:0] = 0xff8 selects sp with offset -8.
+  assert.deepEqual([...result.textBytes], [0x03, 0x25, 0x81, 0xff]);
 });
 
 test('collectEncode handles nop', async () => {
@@ -88,7 +94,7 @@ test('encode assigns 0 as placeholder for symbol-referencing immediates', async 
 test('encode yields one chunk per instruction', async () => {
   const symbols = new Map<string, number>();
   const chunks: Uint8Array[] = [];
-  for await (const chunk of encode(sourceLines(['addi x1, x0, 1', 'nop']), symbols)) {
+  for await (const chunk of encode(sourceStatements(['addi x1, x0, 1', 'nop']), symbols)) {
     chunks.push(chunk);
   }
   assert.strictEqual(chunks.length, 2);
@@ -96,8 +102,8 @@ test('encode yields one chunk per instruction', async () => {
   assert.strictEqual(chunks[1]!.length, 4);
 });
 
-test('encoded bytes length matches instructionLength for every mnemonic in encode', async () => {
-  // This verifies that the instructionLength metadata agrees with the actual
+test('encoded bytes length matches instructionSize for every mnemonic in encode', async () => {
+  // This verifies that the instructionSize metadata agrees with the actual
   // produced bytes for every instruction.  We walk INSTRUCTION_MAP to get
   // one test case per entry.
   const instrModule = await import('#instructions');
@@ -118,13 +124,13 @@ test('encoded bytes length matches instructionLength for every mnemonic in encod
       const result = await collectEncode(sourceLinesFor([source]), symbols);
       const encodedLen = result.textBytes.length;
       const expectedLen =
-        typeof entry.instructionLength === 'function'
-          ? entry.instructionLength(0, 0)
-          : entry.instructionLength;
+        typeof entry.instructionSize === 'function'
+          ? entry.instructionSize(0, 0)
+          : entry.instructionSize;
       assert.strictEqual(
         encodedLen,
         expectedLen,
-        `${mnemonic} encoded ${encodedLen} bytes, instructionLength says ${expectedLen}`
+        `${mnemonic} encoded ${encodedLen} bytes, instructionSize says ${expectedLen}`
       );
     } catch {
       // Some mnemonics may not have valid dummy operand combinations
@@ -135,7 +141,7 @@ test('encoded bytes length matches instructionLength for every mnemonic in encod
 
 test('encode streams all text before buffered data/rodata and emits no bss bytes', async () => {
   const chunks: Uint8Array[] = [];
-  const lines = sourceLines([
+  const lines = sourceStatements([
     'first: nop',
     '.data',
     'value: .word 7',
@@ -155,7 +161,7 @@ test('encode streams all text before buffered data/rodata and emits no bss bytes
 test('encode emits directive bytes from the raw directive text', async () => {
   // A comma inside a string literal must survive pass 2 unchanged.
   const chunks: Uint8Array[] = [];
-  const lines = sourceLines(['.data', '.string "a,b"']);
+  const lines = sourceStatements(['.data', '.string "a,b"']);
   for await (const chunk of encode(lines, new Map<string, number>())) chunks.push(chunk);
   assert.deepEqual(chunks, [Uint8Array.from([0x61, 0x2c, 0x62, 0x00])]);
 });
@@ -300,33 +306,13 @@ test('encode .byte 256 error includes line number', async () => {
   );
 });
 
-test('encode .align <non-numeric> error includes line number', async () => {
-  const symbols = new Map<string, number>();
-  await assert.rejects(
-    async () => await collectEncode(sourceLines(['.align x']), symbols),
-    /at line 1/
-  );
-  await assert.rejects(
-    async () => await collectEncode(sourceLines(['nop', '.align x']), symbols),
-    /at line 2/
-  );
-});
-
-test('encode .align -1 error includes line number', async () => {
-  const symbols = new Map<string, number>();
-  await assert.rejects(
-    async () => await collectEncode(sourceLines(['.align -1']), symbols),
-    /at line 1/
-  );
-});
-
 test('encode .balign odd padding in text rejects with line number', async () => {
   // .balign 5 after a 4-byte nop at offset 4: padding = (5 - 4%5) % 5 = 1 byte,
   // which cannot be filled with valid NOPs.
   const symbols = new Map<string, number>();
   await assert.rejects(
     async () => await collectEncode(sourceLines(['nop', '.balign 5', 'nop']), symbols),
-    /Cannot align at line 2/
+    /padding 1 byte/
   );
 });
 

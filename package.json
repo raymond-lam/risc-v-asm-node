@@ -15,7 +15,7 @@
       "default": "./dist/index.js"
     },
     "#assemble": {
-      "@risc-v-asm/source": "./src/assemble.ts"
+      "@risc-v-asm/source": "./src/assemble/index.ts"
     },
     "#instructions": {
       "@risc-v-asm/source": "./src/instructions/index.ts"
@@ -27,11 +27,8 @@
     "#*": {
       "@risc-v-asm/source": "./src/*.ts"
     },
-    "#layout": {
-      "@risc-v-asm/source": "./src/layout/index.ts"
-    },
-    "#statements": {
-      "@risc-v-asm/source": "./src/statements/index.ts"
+    "#parse": {
+      "@risc-v-asm/source": "./src/parse/index.ts"
     }
   },
   "exports": {

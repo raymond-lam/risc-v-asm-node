@@ -1,4 +1,6 @@
 import { Readable } from 'node:stream';
+import { parse } from '#parse';
+import type { Statement } from '#parse';
 
 /**
  * Turn an array of source lines into an async line stream.
@@ -16,6 +18,22 @@ export const sourceLines = (lines: readonly string[]): AsyncIterable<string> =>
  * @returns An async iterable over the supplied values.
  */
 export const asyncItems = <T>(items: readonly T[]): AsyncIterable<T> => Readable.from(items);
+
+/**
+ * Parse source lines into placed statements, numbering from one.
+ *
+ * @param lines - Source lines in assembly order.
+ * @param startAddress - Address assigned to the first `.text` byte.
+ * @returns An async iterable over the placed statements.
+ */
+export const sourceStatements = (
+  lines: readonly string[],
+  startAddress = 0
+): AsyncIterable<Statement> =>
+  parse(
+    asyncItems(lines.map((text, index) => ({ text, source: { name: 'source', line: index + 1 } }))),
+    startAddress
+  );
 
 /**
  * Collect an async byte stream into one contiguous buffer.

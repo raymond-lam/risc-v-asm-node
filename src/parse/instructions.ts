@@ -1,46 +1,32 @@
-// Streaming source parser.  `statements` turns a stream of source lines into a
-// stream of source statements.  It knows only what a statement says, not where it
-// goes: no section tracking, no address arithmetic, no instruction encoding.
-// Those belong to later stages.
-//
-// Every input line carries the file it came from and its line number in it,
-// and every statement carries the location of the line it starts on.  That makes
-// diagnostics point at a real file:line even when the input interleaves several
-// files.
-//
-// Supported statement forms:
-//   - instructions and pseudo-instructions, validated against INSTRUCTION_MAP,
-//     with each operand classified as a register, a number, or an address
-//   - assembler directives, validated against KNOWN_DIRECTIVES
-//   - label definitions, named (`loop:`) or numeric local (`1:`), referenced
-//     elsewhere as `1b` and `1f`
-//   - `;` separating several statements on one line
-//   - a trailing `\` continuing a statement onto the next line
-//
-// Anything else is rejected rather than forwarded, because a statement whose
-// meaning we cannot implement produces a plausible-looking object that is quietly
-// wrong.  Symbol assignments (`SIZE = 64`) would need gas's expression grammar;
-// `.if` and `.macro` would change which statements exist at all.
-//
-// A label-only line produces no statement of its own.  Its labels accumulate and
-// attach to the next directive or instruction, because several labels stacked
-// above one statement all resolve to its address.
-//
-// Casing is normalized where the language is case-insensitive: mnemonics and
-// directive names are folded to lower case.  Label names and arguments are left
-// exactly as written, because symbols are case-sensitive and telling a register
-// from a symbol requires the instruction table.
+/*
+ * Copyright 2026 Raymond Lam
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
 
-/* oxlint-disable func-style -- Async generators cannot be written as arrow functions. */
+// Instruction source parsing.  This module turns operand text into semantic
+// registers, integer literals, and address expressions.  It also selects the
+// registry signature that describes those operands; placement and encoding live
+// elsewhere.
 
-// Instruction statements: mnemonic validation and operand classification.  Each
-// operand is resolved into a register, an integer literal, or an address with
-// its symbol, offset, relocation operator, and base register separated.
-
-import { INSTRUCTION_MAP, isRegisterText } from '#instructions';
-import { parseIntegerLiteral, parseOperator } from '#parse';
-import { SYMBOL_OFFSET_PATTERN, SYMBOL_PATTERN } from '#statements/labels';
-import type { SourceLocation } from '#statements/parse';
+import { INSTRUCTION_MAP } from '#instructions';
+import { missingExtension } from '#march';
+import type { InstructionSignature } from '#instructions';
+import { parseOperator } from '#parse/operators';
+import { isRegisterText } from '#parse/registers';
+import { parseIntegerLiteral } from '#utils/integer';
+import { SYMBOL_OFFSET_PATTERN, SYMBOL_PATTERN } from '#parse/labels';
+import type { SourceLocation } from '#utils/sourceLine';
 
 /** A register operand.  Only the spelling is recorded; encoding resolves the number. */
 
@@ -82,9 +68,13 @@ export type AddressOperand = Readonly<{
   base: RegisterOperand | null;
 }>;
 
-/** One operand of an instruction, classified by what it denotes. */
-
-export type Operand = RegisterOperand | NumberOperand | AddressOperand;
+/**
+ * One operand of an instruction: what it denotes, plus the exact text it was
+ * written as.  Keeping the text avoids reconstructing it later, which loses
+ * spelling such as `0x10` and any sign the reconstruction forgets.
+ */
+export type Operand = Readonly<{ text: string }> &
+  (RegisterOperand | NumberOperand | AddressOperand);
 
 // `offset(base)`: group 1 is the possibly empty offset, group 2 the base text.
 // Nested parentheses are rejected, so a `%hi(foo)` operand cannot match this.
@@ -178,23 +168,27 @@ const parseAddress = (text: string, source: SourceLocation): AddressOperand => {
  */
 
 const parseOperand = (text: string, source: SourceLocation): Operand => {
-  if (isRegisterText(text)) return { type: 'register', name: text };
+  if (isRegisterText(text)) return { text, type: 'register', name: text };
 
   const value = parseIntegerLiteral(text);
-  if (value !== null) return { type: 'number', value };
+  if (value !== null) return { text, type: 'number', value };
 
-  return parseAddress(text, source);
+  return { text, ...parseAddress(text, source) };
 };
 
 /** An instruction statement. */
 
 export type InstructionStatement = Readonly<{
   kind: 'instruction';
-  labels: readonly string[];
-  source: SourceLocation;
   /** Lowercased: RISC-V mnemonics are case-insensitive. */
   mnemonic: string;
   operands: readonly Operand[];
+  /** Registry signature selected from the source operand count and shapes. */
+  signature: InstructionSignature;
+  /** Operand texts with symbol references replaced by zero, for the encoder. */
+  modifiedOperands: readonly string[];
+  /** Symbols named by operands that need a relocation. */
+  references: readonly string[];
 }>;
 
 /**
@@ -202,8 +196,8 @@ export type InstructionStatement = Readonly<{
  *
  * @param token - Mnemonic as written, including its original casing.
  * @param texts - Raw operand texts.
- * @param labels - Labels accumulated for this statement.
  * @param source - Location of the line the statement starts on.
+ * @param allowedExtensions - The -march restriction to enforce, or undefined.
  * @returns The parsed instruction statement.
  * @throws Error if the mnemonic is unknown or an operand is unsupported.
  */
@@ -211,18 +205,62 @@ export type InstructionStatement = Readonly<{
 export const parseInstruction = (
   token: string,
   texts: readonly string[],
-  labels: readonly string[],
-  source: SourceLocation
-): InstructionStatement => {
+  source: SourceLocation,
+  allowedExtensions?: { readonly set: ReadonlySet<string>; readonly isa: string }
+): Omit<InstructionStatement, 'modifiedOperands' | 'references' | 'signature'> => {
   const mnemonic = token.toLowerCase();
-  if (!INSTRUCTION_MAP.has(mnemonic)) {
+  const entry = INSTRUCTION_MAP.get(mnemonic);
+  if (entry === undefined) {
     throw new Error(`${source.name}:${source.line}: unknown mnemonic "${token}"`);
+  }
+  if (allowedExtensions) {
+    const missing = missingExtension(entry.requires, allowedExtensions.set);
+    if (missing !== null) {
+      throw new Error(
+        `Instruction "${mnemonic}" at line ${source.line} requires extension "${missing}" ` +
+          `which is not enabled by -march=${allowedExtensions.isa}`
+      );
+    }
   }
   return {
     kind: 'instruction',
-    labels,
-    source,
     mnemonic,
     operands: texts.map((text) => parseOperand(text, source)),
   };
+};
+
+/**
+ * Determine whether one operand text can be read as a signature operand type.
+ * A register spelling is never a number or address; every other spelling is
+ * eligible for those operand meanings.
+ */
+const isCompatibleOperand = (
+  type: InstructionSignature['sourceSignature'][number],
+  text: string
+): boolean => {
+  const isRegister = isRegisterText(text);
+  return type === 'register' ? isRegister : !isRegister;
+};
+
+/**
+ * Select the signature variant matching the source operands.
+ *
+ * Candidates are narrowed by operand count and then operand shape.  The first
+ * arity match is retained as a fallback so the caller can report an operand
+ * error rather than silently accepting an unrelated signature.
+ *
+ * @param signatures - Signature variants of one mnemonic.
+ * @param operands - Raw source operand texts.
+ * @returns The selected signature, or undefined when no arity matches.
+ */
+export const selectSignature = (
+  signatures: readonly InstructionSignature[],
+  operands: readonly string[]
+): InstructionSignature | undefined => {
+  const candidates = signatures.filter((s) => s.sourceSignature.length === operands.length);
+  return (
+    candidates.find((s) =>
+      s.sourceSignature.every((type, index) => isCompatibleOperand(type, operands[index]!))
+    ) ?? candidates[0]
+  );
 };

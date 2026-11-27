@@ -69,3 +69,24 @@ export const bytes64 = (value: number): Uint8Array => {
   bytes[7] = (high32 >>> 24) & 0xff;
   return bytes;
 };
+
+/**
+ * Write an integer into a buffer in little-endian byte order.
+ *
+ * @param target - Destination buffer.
+ * @param offset - Byte offset to write at.
+ * @param value - Value to write; negatives are stored two's complement.
+ * @param size - Element width in bytes.
+ */
+export const writeInteger = (
+  target: Uint8Array,
+  offset: number,
+  value: bigint,
+  size: number
+): void => {
+  const width = BigInt(size * 8);
+  const bits = value < 0n ? value + (1n << width) : value;
+  for (let index = 0; index < size; index += 1) {
+    target[offset + index] = Number((bits >> BigInt(index * 8)) & 0xffn);
+  }
+};

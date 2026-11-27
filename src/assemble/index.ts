@@ -16,13 +16,14 @@
 
 /* oxlint-disable func-style -- Async generators cannot be written as arrow functions. */
 
-import { Readable } from 'node:stream';
-
-import { encode } from '#encode';
+import { encode } from '#assemble/encode';
 import { parseMarch, validateMarch } from '#march';
-import { computeElfParts, writeElfStream } from '#elf';
-import { summarizeLayout, definedSymbols } from '#layout';
+import { computeElfParts, writeElfStream } from '#assemble/elf';
+import { summarizeLayout } from '#assemble/layout';
+import { parse } from '#parse';
 import fileLines from '#utils/fileLines';
+import type { SourceLine } from '#utils/sourceLine';
+import { textLines } from '#utils/sourceLine';
 
 type AssembleOptions = Readonly<{
   defsym?: readonly string[];
@@ -45,6 +46,15 @@ type AssembleOptions = Readonly<{
  * @param options - Predefined symbol definitions and ELF options.
  * @yields The ELF64 ET_REL object as a sequence of byte chunks.
  */
+/**
+ * Open a fresh stream of source lines for one pass over the input.
+ *
+ * @param input - Assembly source text, or file paths read in array order.
+ * @returns A new async iterable of source lines.
+ */
+const openSource = (input: string | readonly string[]): AsyncIterable<SourceLine> =>
+  typeof input === 'string' ? textLines(input) : fileLines(input);
+
 export async function* assemble(
   input: string | readonly string[],
   options: AssembleOptions = {}
@@ -59,42 +69,25 @@ export async function* assemble(
     allowedExtensions = { set: parsed, isa: marchValue };
   }
 
-  // Pass 1: Build symbol table with references and metadata.
+  // Pass 1: resolve labels, --defsym definitions, and section metadata.
   const summary = await summarizeLayout(
-    typeof input === 'string' ? Readable.from(input.split(/\r?\n/)) : fileLines(input),
-    0,
-    allowedExtensions
+    parse(openSource(input), 0, allowedExtensions),
+    options.defsym
   );
 
-  // Merge --defsym definitions with source labels.  A name that appears in
-  // both is a collision: defsym has lower precedence than a source label, but
-  // emitting two symbols under one name produces an invalid object file.
-  const predefinedSymbols = definedSymbols(options.defsym);
-  for (const name of predefinedSymbols.keys()) {
-    if (summary.symbols.has(name)) {
-      throw new Error(`--defsym "${name}" conflicts with a source label of the same name`);
-    }
-  }
-  const allSymbols = new Map([...predefinedSymbols, ...summary.symbols]);
   // The encoder resolves symbol operands to plain addresses.
-  const addresses = new Map([...allSymbols].map(([name, info]) => [name, info.address]));
+  const addresses = new Map(
+    [...summary.symbols].flatMap(([name, info]) =>
+      info.address === null ? [] : [[name, info.address]]
+    )
+  );
 
-  // Compute ELF parts (header, trailer data) using pass-1 metadata.
-  const parts = computeElfParts(summary, allSymbols, options.marchAttr);
+  const parts = computeElfParts(summary, options.marchAttr);
 
   // Pass 2: Stream the ELF file.
   // encode() yields .text instruction chunks (streamed), then .data bytes
   // (buffered until EOF), then .rodata bytes (buffered until EOF).
   const textSize = summary.sections.get('.text')?.size ?? 0;
   const dataSize = summary.sections.get('.data')?.size ?? 0;
-  yield* writeElfStream(
-    encode(
-      typeof input === 'string' ? Readable.from(input.split(/\r?\n/)) : fileLines(input),
-      addresses,
-      0
-    ),
-    parts,
-    textSize,
-    dataSize
-  );
+  yield* writeElfStream(encode(parse(openSource(input)), addresses), parts, textSize, dataSize);
 }

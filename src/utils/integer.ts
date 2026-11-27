@@ -14,6 +14,27 @@
  * limitations under the License.
  */
 
+// Match a complete optionally signed decimal, hex, binary, or octal literal.
+// Digit runs may contain underscore separators; no whitespace or other text is allowed.
+const INTEGER_LITERAL = /^[+-]?(?:0[xX][0-9a-fA-F_]+|0[bB][01_]+|0[oO][0-7_]+|[0-9][0-9_]*)$/;
+
+/**
+ * Parse a decimal, hexadecimal, binary, or octal integer literal.
+ *
+ * @param text - Literal text with an optional sign and underscore separators.
+ * @returns The parsed BigInt, or `null` when the text is not an integer literal.
+ */
+export const parseIntegerLiteral = (text: string): bigint | null => {
+  if (!INTEGER_LITERAL.test(text)) return null;
+  try {
+    const normalized = text.replaceAll('_', '');
+    const magnitude = BigInt(normalized.replace(/^[+-]/, ''));
+    return normalized.startsWith('-') ? -magnitude : magnitude;
+  } catch {
+    return null;
+  }
+};
+
 /**
  * Convert a BigInt to a nonnegative safe integer.
  *

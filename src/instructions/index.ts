@@ -15,5 +15,14 @@
  */
 
 export { default as INSTRUCTION_MAP } from '#instructions/instruction-map';
-export { isRegisterText, resolveOperands, selectSignature } from '#instructions/operands';
-export type { InstructionSignature } from '#instructions/operands';
+export {
+  R_RISCV_BRANCH,
+  R_RISCV_HI20,
+  R_RISCV_JAL,
+  R_RISCV_LO12_I,
+  R_RISCV_LO12_S,
+  R_RISCV_PCREL_HI20,
+  R_RISCV_PCREL_LO12_I,
+  R_RISCV_PCREL_LO12_S,
+} from '#instructions/relocation-types';
+export type { InstructionSignature } from '#instructions/instruction-map';
