@@ -17,7 +17,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 
-import { bytes16, bytes32 } from '#utils/bytes';
+import { bytes16, bytes32, writeInteger } from '#utils/bytes';
 
 test('bytes32 serializes 32-bit values little-endian', () => {
   assert.deepEqual(bytes32(0x1234_5678), Uint8Array.from([0x78, 0x56, 0x34, 0x12]));
@@ -35,4 +35,22 @@ test('bytes16 serializes 16-bit values little-endian', () => {
 
 test('bytes16 uses only the low 16 bits', () => {
   assert.deepEqual(bytes16(0x1234_abcd), Uint8Array.from([0xcd, 0xab]));
+});
+
+test("writeInteger stores each width little-endian, two's complement for negatives", () => {
+  const target = new Uint8Array(8);
+
+  writeInteger(target, 0, 0x1234n, 2);
+  assert.deepEqual([...target.subarray(0, 2)], [0x34, 0x12]);
+
+  writeInteger(target, 0, 0x0102030405060708n, 8);
+  assert.deepEqual([...target], [0x08, 0x07, 0x06, 0x05, 0x04, 0x03, 0x02, 0x01]);
+
+  // -1 is all ones at any width.
+  writeInteger(target, 0, -1n, 4);
+  assert.deepEqual([...target.subarray(0, 4)], [0xff, 0xff, 0xff, 0xff]);
+
+  // -2 in one byte is 0xfe.
+  writeInteger(target, 5, -2n, 1);
+  assert.strictEqual(target[5], 0xfe);
 });

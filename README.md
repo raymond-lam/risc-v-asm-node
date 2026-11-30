@@ -1,13 +1,15 @@
 # risc-v-asm
 
-A lightweight ESM-only TypeScript library and command-line assembler for
-a strict **RV64I/RV64M** flat-assembler subset of RISC-V. It provides
-instruction encoding, label resolution, pseudo-instruction expansion, and Intel
-HEX output.
+An ESM-only TypeScript library and command-line assembler for RISC-V (RV64).
+It resolves labels, expands pseudo-instructions, emits per-section relocations,
+and writes **ELF64 ET_REL** object files. The instruction table covers **975
+mnemonics** across I, M, A, F, D, Q, Zfh, Zfa, Zfhmin, C, Zba, Zbb, Zbc, Zbkb,
+Zbkx, Zbs, Zabha, Zacas, Zicsr, Zifencei, Zcb, Zcmp, Zcmop, Zcmt, Zicond, Zimop,
+Zicbo, Zicfiss, Zawrs, Zalasr, Zk*, Zv* (vector), H, and V.
 
-**This is a focused flat-output assembler.** There is no ELF object output, linker
-relaxation, compressed instructions, assembler directives, relocation support,
-floating-point or vector instructions, or debug information.
+**This is a focused object-file assembler.** There is no linker relaxation, no
+shared-library/executable output, no debug information, no general expression
+evaluation, and no CSR privilege/accessibility checking.
 
 ---
 
@@ -17,26 +19,14 @@ floating-point or vector instructions, or debug information.
 npm install risc-v-asm
 ```
 
-**Requirements:**
+**Requirements**
 
-- **Node.js 24.2 or newer** (ESM-only package; `"type": "module"`)
-- TypeScript consumers should use `moduleResolution` set to `"bundler"`,
-  `"node16"`, or `"nodenext"` to resolve the package's ESM exports.
+- **Node.js 24.2 or newer** (ESM-only package).
+- TypeScript consumers should set `moduleResolution` to `"bundler"`, `"node16"`,
+  or `"nodenext"`.
 
-### CLI usage
-
-After installing, the `risc-v-asm` command is available via `npx`:
-
-```sh
-npx risc-v-asm [options] [file...]
-```
-
-Or install globally:
-
-```sh
-npm install -g risc-v-asm
-risc-v-asm [options] [file...]
-```
+The CLI is available as `risc-v-asm` (via `npx`, a local `node_modules/.bin`, or
+a global install).
 
 ---
 
@@ -44,122 +34,164 @@ risc-v-asm [options] [file...]
 
 ### Synopsis
 
-```
-risc-v-asm [options] <file...>
+```sh
+risc-v-asm [options] [file...]
 ```
 
-Assemble one or more assembly source files into flat binary or Intel HEX output.
-Multiple input files are concatenated in order; labels may refer to addresses
-across file boundaries.
-
-At least one source path is required. Standard input and `-` input paths are
-**not** supported; `-` is valid only as the output path (`-o -`).
+Input files are assembled in order and labels may refer across file boundaries.
+With **no file arguments**, or when **`-`** is one of the file arguments, source
+is read from **stdin**. Output is always an ELF64 ET_REL object; `-o -` writes
+it to stdout.
 
 ### Options
 
-| Option                     | Description                                               | Default |
-| -------------------------- | --------------------------------------------------------- | ------- |
-| `-o, --output <objfile>`   | Output file; `-o -` writes to stdout                      | `a.out` |
-| `--format <format>`        | Output format: `binary`, `ihex`, or `elf` (error)         | `elf`   |
-| `--base-address <address>` | Flat-output origin; does **not** pad the binary           | `0`     |
-| `--defsym <symbol=value>`  | Define a nonnegative integer absolute symbol (repeatable) | —       |
-| `--target-help`            | Print RISC-V target options and exit 0                    | —       |
-| `--version` / `-version`   | Print version and exit 0                                  | —       |
-| `--help`                   | Print help and exit 0                                     | —       |
+| Option                    | Description                                       | Default      |
+| ------------------------- | ------------------------------------------------- | ------------ |
+| `-o, --output <objfile>`  | Output file; `-o -` writes stdout                 | `a.out`      |
+| `--march <ISA>`           | Restrict to an ISA (see below)                    | unrestricted |
+| `--march-attr`            | Emit the `.riscv.attributes` section (no-op)      | on           |
+| `--mno-arch-attr`         | Do not emit arch attributes                       | off          |
+| `--defsym <symbol=value>` | Define a nonnegative absolute symbol (repeatable) | —            |
+| `--mno-relax`             | Disable linker relaxation (**required**)          | required     |
+| `--mlittle-endian`        | Little-endian output (no-op default)              | on           |
+| `--fno-pic`               | Non-position-independent code (no-op default)     | on           |
+| `--mno-csr-check`         | Disable CSR checking (no-op default)              | on           |
+| `--target-help`           | Print RISC-V target options and exit              | —            |
+| `--version` / `-version`  | Print version and exit                            | —            |
+| `--help`                  | Print help and exit                               | —            |
 
-Supported option spellings are normalized, including `-mno-relax`, `-fno-pic`, `-oFILE`, and `-version`.
+GNU one-dash spellings are normalized: `-oFILE`, `-march=VALUE`, `-mno-relax`,
+`-fno-pic`, `-version`, and the `-m…` boolean forms.
 
-The default output format is `elf`, matching the default object format of a
-native assembler. ELF output is not implemented, so a successful invocation
-must choose `--format=binary` or `--format=ihex` explicitly.
+### Architecture restriction (`-march`)
 
-### Unsupported defaults and overrides
+By default every registered mnemonic assembles. With `-march=ISA`, only
+instructions whose required extensions are all present in the ISA set are
+accepted; violations report the mnemonic and the first missing extension.
 
-Linker relaxation is enabled by default but is not implemented, so assembly
-requires `-mno-relax`.
+- Compact form: `-march=rv64imc`, `-march=rv64gc`.
+- Underscore form: `-march=rv64i_zicsr_zifencei`, `-march=rv64im_zba_zbb`.
+- Version digits are accepted and ignored: `-march=rv64i2p1_m2p0`.
+- `rv32` and `rv64` prefixes are accepted and always imply `i`.
+- Gas implications are applied: `g` → `i,m,a,f,d,zicsr,zifencei`, and `d` → `f`.
+- Unsupported extension names are rejected before any input is read.
 
-ELF architecture attributes and CSR checking are off by default. Their
-disabling forms `-mno-arch-attr` and `-mno-csr-check` are accepted no-ops.
-Explicitly requesting `--march-attr` or `--mcsr-check` fails because those
-checks are not implemented.
+### Attributes (`-march-attr`)
 
-The no-op defaults `--mlittle-endian` and `--fno-pic` are supported.
+Like gas, the assembler emits a `.riscv.attributes` section **by default**. It
+describes the architecture (`rv64i2p1_m2p0`, plus `c2p0` when any compressed
+instruction is present) and the stack alignment. `--march-attr` is accepted as a
+redundant no-op; use `--mno-arch-attr` to omit the section.
+
+### Unsupported options
+
+- `-mrelax` — rejected; linker relaxation is not implemented, so `-mno-relax`
+  is required on every invocation.
+- `--mcsr-check` — rejected; CSR checking is not implemented (CSR **names** are
+  still resolved for encoding).
+- `--mbig-endian` — rejected.
+- Unregistered options such as `-I`, `-g`, or `--fpic` are rejected as unknown
+  options.
 
 ### Exit status
 
-- **0** – success, including `--help`, `--version`, and `--target-help`
-- **1** – invalid options, assembly errors, validation failures, or unsupported
-  features
+- **0** — success, including `--help`, `--version`, and `--target-help`.
+- **1** — invalid options, assembly errors, or unsupported features.
 
 ### Examples
 
-Given a file `test.s`:
-
-```asm
-# test.s: compute 4x + 1
-start:
-    addi x1, x0, 1    // x1 = 1
-loop:
-    slli x1, x1, 2    # x1 = x1 << 2 (multiply by 4)
-    beq  x1, x0, end
-    jal  x0, loop
-end:
-    nop
-```
-
 ```sh
-# Assemble to a flat binary (default output: a.out)
-risc-v-asm -mno-relax --format=binary test.s
+# Assemble to a.out (ELF64 ET_REL)
+risc-v-asm -mno-relax program.s
 
-# Intel HEX output
-risc-v-asm -mno-relax --format=ihex -o firmware.ihex test.s
+# Choose the output file
+risc-v-asm -mno-relax -o program.o program.s
 
-# Write to stdout
-risc-v-asm -mno-relax --format=binary -o - test.s
+# Write the object to stdout
+risc-v-asm -mno-relax -o - program.s
 
-# Specify base address and define a symbol
-risc-v-asm -mno-relax --format=binary --base-address=0x1000 --defsym=base=0x200 test.s
+# Read source from stdin
+cat program.s | risc-v-asm -mno-relax -o program.o
 
+# Restrict to an ISA and define an absolute symbol
+risc-v-asm -mno-relax -march=rv64im --defsym=base=0x200 -o program.o program.s
 ```
 
 ---
 
 ## Source syntax
 
-`risc-v-asm` accepts a minimal flat-assembly syntax without directives or
-relocations.
-
 ### Comments
 
-- `#` comments: everything from `#` to end of line is ignored.
-- `//` comments: everything from `//` to end of line is ignored.
-
-The first occurrence of either delimiter on a line terminates the content.
+`#` and `//` both start a comment that runs to end of line. Statements may be
+separated with `;`, and a trailing `\` continues a statement on the next line.
 
 ### Labels
 
-A label is a name followed by a colon (`:`). Multiple labels may appear on one
-line, separated by whitespace and colons. Label names start with a letter,
-underscore, `.`, or `$`, followed by zero or more letters, digits, underscores,
-`.`, or `$` characters. Labels are case-sensitive and resolve to the byte address
-of the following instruction.
+A label is a name followed by `:`. Names match `[A-Za-z_.$][A-Za-z0-9_.$]*`;
+digits-only names are also accepted. Labels are case-sensitive, may share a
+line, and resolve to the address of the statement they precede. Duplicate
+labels are errors.
 
 ```asm
-start:          # single label
-also:  here:    # multiple labels
+start:
+    addi x1, x0, 1
+loop: slli x1, x1, 2
 ```
+
+Numeric labels and `1b`/`2f`-style references are parsed as ordinary symbol
+names; this assembler does **not** implement gas-style directional local-label
+resolution. Unresolved references become relocations.
+
+### Directives
+
+#### Sections
+
+- `.text` — executable code (the initial section).
+- `.data` — writable data.
+- `.rodata` — read-only data.
+- `.bss` — zero-initialized writable data (`SHT_NOBITS`; occupies no file
+  space).
+- `.section <name>[, "flags"[, @type]]` — switch to **any** named section. The
+  optional flag/type fields are accepted but ignored; ELF type and flags are
+  derived from the name (`.bss` → NOBITS, `.text` → AX, `.data`/`.bss` → WA,
+  anything else → A).
+
+`.text` is always emitted; other sections are emitted only when the source
+enters them, defaulting to 8-byte alignment.
+
+#### Symbol visibility
+
+`.globl <name>` / `.global <name>` marks a label `STB_GLOBAL`. It may appear
+before or after the definition.
+
+#### Data
+
+- `.byte`, `.half`/`.short`/`.2byte`, `.word`/`.long`/`.4byte`,
+  `.dword`/`.quad`/`.8byte` — fixed-width little-endian elements. Numeric
+  values range from the signed minimum to the unsigned maximum of the width.
+  A symbol element produces `R_RISCV_64` for `.dword`/`.quad`/`.8byte` and
+  `R_RISCV_32` for every other width.
+- `.string "<text>"` / `.asciz "<text>"` — UTF-8 bytes plus a NUL terminator.
+- `.zero <n>` / `.space <n>` — `<n>` zero bytes.
+- `.align <e>` / `.p2align <e>` — pad to a `2^<e>`-byte boundary; `.align 0`
+  is a no-op.
+- `.balign <n>` — pad to an `<n>`-byte boundary.
+
+Alignment directives accept an optional fill value and maximum skip; the
+maximum skip is honored. Padding is `nop` (plus at most one `c.nop`) in `.text`
+and zero bytes in data sections.
+
+Data directives are allowed in `.text` (they emit literal bytes). In `.bss`,
+only `.zero`/`.space`, alignment directives, `.globl`/`.global`, and section
+switches are permitted.
 
 ### Instructions
 
-- The mnemonic is the first non-whitespace token after any labels.
-- Mnemonics are **case-insensitive** (`ADDI` and `addi` both work).
-- Operands are separated by commas (`,`), with optional surrounding whitespace.
-- Operand order follows the RISC-V assembly convention: destination first,
-  source(s) next, immediate last.
+The mnemonic is the first token after any labels and is case-insensitive.
+Operands are comma-separated, destination first.
 
-### Registers
-
-Registers can be written as `x0`–`x31` or by their ABI names:
+Registers may be written `x0`–`x31` or by ABI name:
 
 | Name        | Number |
 | ----------- | ------ |
@@ -168,121 +200,111 @@ Registers can be written as `x0`–`x31` or by their ABI names:
 | `sp`        | 2      |
 | `gp`        | 3      |
 | `tp`        | 4      |
-| `t0`        | 5      |
-| `t1`        | 6      |
-| `t2`        | 7      |
+| `t0`–`t2`   | 5–7    |
 | `s0` / `fp` | 8      |
 | `s1`        | 9      |
 | `a0`–`a7`   | 10–17  |
 | `s2`–`s11`  | 18–27  |
 | `t3`–`t6`   | 28–31  |
 
+`csrr*` instructions accept a **CSR name** in their CSR operand (or a numeric
+address `0`–`4095`). The name table is curated and non-exhaustive; no privilege
+or accessibility checking is performed. `csrrw`/`csrrs`/`csrrc` use the source
+order `(rd, csr, rs1)`.
+
 ### Address operands
 
-Memory operands use the `offset(base)` syntax:
+Memory operands use `offset(base)`; the offset may be omitted (`(base)` means
+offset `0`) and the base must be a register.
 
 ```asm
-ld   x1, 8(x2)       # x1 = *(x2 + 8)
-sd   x3, -4(sp)      # *(sp - 4) = x3
+ld  x1, 8(x2)
+sd  x3, -4(sp)
 ```
-
-The offset may be omitted (`(base)` implies offset 0). The base must be a
-register name or number.
 
 ### Numeric literals
 
-Immediates can be written as:
+- Decimal: `42`, `-1`
+- Hexadecimal: `0xFF`, `-0x100`
+- Binary: `0b1010`
+- Octal: `0o77`
 
-- **Decimal:** `42`, `-1`
-- **Hexadecimal:** `0xFF`, `-0x100`
-- **Binary:** `0b1010`
-- **Octal:** `0o77`
+A leading `+`/`-` is accepted for every base, and underscores may separate
+digits (`0xdead_beef`).
 
-Underscore separators are allowed: `0xdead_beef`. A leading `+` or `-` is
-accepted for all bases.
+### Symbol references and relocation operators
 
-### Symbol references
+Wherever an address or immediate is expected, a symbol (or `symbol±constant`)
+may appear instead of a literal. Symbol references produce ELF relocations and
+are emitted with a zero placeholder.
 
-Labels and `--defsym` symbols can be used in place of immediates where an
-address or numeric value is expected:
+The psABI operators are supported:
+
+| Operator    | Relocation                          | Allowed forms |
+| ----------- | ----------------------------------- | ------------- |
+| `%hi(sym)`  | `R_RISCV_HI20`                      | U-type only   |
+| `%lo(sym)`  | `R_RISCV_LO12_I` / `R_RISCV_LO12_S` | I/S-type      |
+| `%pcrel_hi` | `R_RISCV_PCREL_HI20`                | U-type only   |
+| `%pcrel_lo` | `R_RISCV_PCREL_LO12_I` / `_S`       | I/S-type      |
 
 ```asm
-jal  x0, target_label
-addi x1, x0, my_const
+lui  x1, %hi(base)
+addi x1, x1, %lo(base)
 ```
 
-### The `li` pseudo-instruction
+Using an operator on an incompatible instruction is an error.
 
-`li` (load immediate) accepts a **numeric constant only**. Symbol references
-are not supported:
+### `li`
+
+`li` accepts a **numeric constant only**, not a symbol:
 
 ```asm
 li x1, 42       # OK
 li x1, 0x800    # OK
-li x1, label    # ERROR: not a numeric constant
+li x1, label    # ERROR
 ```
 
-`li` emits a single 4-byte `addi` when the value fits in a 12-bit signed
-immediate. Larger values expand to a deterministic sequence of `addi` and
-`slli` instructions, up to 44 bytes for 64-bit immediates.
+It emits a single 4-byte `addi` when the value fits a 12-bit signed immediate;
+larger values expand to a deterministic `addi`/`slli` sequence, up to 44 bytes
+for 64-bit immediates.
 
 ---
 
-## Instruction coverage
+## Output format
 
-The encoder table covers the ratified RV64 instruction families, including
-base integer, compressed, atomic, floating-point, vector, cryptographic,
-bit-manipulation, hypervisor, and privileged/system instructions. Common
-assembler aliases and pseudo-instructions are also included. RV32-only
-encodings are outside the scope of this package.
+The output is always ELF64 ET_REL with:
 
----
+- Content sections in order `.text`, `.data`, `.rodata` (`.bss` is `NOBITS`),
+  followed by any other named sections.
+- A `.rela.<section>` for any content section that carries relocations
+  (e.g. `.rela.text`, `.rela.data`, `.rela.mydata`).
+- `.symtab` (local/global symbols) and `.strtab`.
+- `.shstrtab`.
+- A `.riscv.attributes` section by default (`--mno-arch-attr` to omit).
+- `EF_RISCV_RVC` set when any compressed instruction is present.
 
-## Intel HEX output
-
-When `--format=ihex` is used, the assembler produces Intel HEX records as
-newline-terminated UTF-8 text:
-
-- **Data records** contain up to 16 bytes per line.
-- An **extended linear address record** (`:02000004FFFF`) is emitted whenever
-  the upper 16 bits of the address change.
-- **No data record crosses a 64 KiB page boundary** (to stay within Intel HEX
-  address limitations).
-- Each record ends with a correct 8-bit checksum.
-- The file ends with the EOF record `:00000001FF`.
-
-The base address affects record addresses. An error is raised if any byte would
-be written above the 32-bit address space (4 GiB).
+Relocation types used: `R_RISCV_32`, `R_RISCV_64`, `R_RISCV_BRANCH`,
+`R_RISCV_JAL`, `R_RISCV_PCREL_HI20`, `R_RISCV_PCREL_LO12_I`,
+`R_RISCV_PCREL_LO12_S`, `R_RISCV_HI20`, `R_RISCV_LO12_I`, `R_RISCV_LO12_S`.
 
 ---
 
 ## Unsupported features
 
-Unsupported ISA, ABI, and ELF output values receive descriptive errors:
-
-| Feature        | Error                                |
-| -------------- | ------------------------------------ |
-| `--format=elf` | ELF object output is not implemented |
-
-Other unimplemented flags such as `--mbig-endian`, `-I`, `-g`, `--fpic`, and
-warning-control flags are not registered and are rejected as unknown options.
-
-**Absent from the assembler entirely:**
-
-- Compressed instructions (`RVC`)
-- Floating-point / SIMD / vector instructions (`RV64F`, `RV64D`, `RV64V`, etc.)
-- Assembler directives (`.file`, `.section`, `.globl`, `.type`, `.size`,
-  `.align`, `.zero`, `.fill`, `.space`, `.string`, `.asciz`)
-- Relocations and general expression evaluation; only direct symbol references
-  are supported
-- Expanded mnemonic coverage beyond the RV64I/RV64M and pseudo-instruction
-  subsets above
+- Linker relaxation and `R_RISCV_RELAX`/`R_RISCV_ALIGN`.
+- `.include`, `.file`, `.type`, `.size`, `.fill`, `.set`.
+- General expression evaluation (only direct symbol references and
+  `symbol±constant`).
+- Symbol assignment (`name = expr`) is rejected.
+- Debug information, PIC/shared-library/executable output, big-endian output.
+- RV32-only encodings.
+- CSR privilege/read-only/accessibility checking.
 
 ---
 
 ## Library API
 
-The package root exports exactly one item: the named `assemble` function.
+The package root exports exactly one item:
 
 ```ts
 import { assemble } from 'risc-v-asm';
@@ -293,90 +315,79 @@ async function* assemble(
 ): AsyncGenerator<Uint8Array>;
 ```
 
-`AssembleOptions` describes the options below and is not itself exported.
-`assemble` is an async generator — do **not** await the call to `assemble`.
-Consume its byte stream directly with `for await`, `Readable.from`, or another
-async-iterable consumer. Validation, symbol layout, and encoding begin when
-iteration starts.
+`assemble` is an **async generator**, not a promise. Do not await the call
+itself; consume the byte stream with `for await`, `Readable.from`, or another
+async-iterable consumer. Validation, layout, and encoding begin when iteration
+starts.
 
 ### Input
 
-- A **string always contains assembly source text**, even if its contents look
-  like a path. Unix LF and Windows CRLF line endings are accepted.
-- A **readonly string array contains file paths**, assembled in array order.
-  Labels may refer to addresses across file boundaries.
-- An **empty array is empty source** and produces an empty binary stream (or
-  only the Intel HEX EOF record). The library never reads stdin implicitly.
-
-Labels are resolved against `baseAddress` and merged with `defsym` definitions.
-A source label overrides a same-named `defsym` definition.
+- A **string is always assembly source text**, even if it looks like a path.
+  LF and CRLF line endings are accepted.
+- A **readonly string array is file paths**, assembled in order; labels may
+  cross file boundaries.
+- An **empty array is empty source**. The library never reads stdin.
 
 ### Options
 
-| Option        | Type                | Default  | Description                                                                   |
-| ------------- | ------------------- | -------- | ----------------------------------------------------------------------------- |
-| `format`      | `string`            | `binary` | `binary` emits instruction bytes; `ihex` emits Intel HEX records; `elf` fails |
-| `baseAddress` | `number \| string`  | `0`      | Address of the first instruction; nonnegative safe integer                    |
-| `defsym`      | `readonly string[]` | `[]`     | Repeatable `symbol=value` definitions                                         |
+| Option       | Type                          | Default | Description                                             |
+| ------------ | ----------------------------- | ------- | ------------------------------------------------------- |
+| `defsym`     | `readonly string[]`           | `[]`    | `symbol=value` absolute definitions                     |
+| `marchAttr`  | `boolean`                     | `false` | Emit the `.riscv.attributes` section                    |
+| `extensions` | `ReadonlySet<string> \| null` | `null`  | Allowed ISA extension set; `null`/absent = unrestricted |
 
-String `baseAddress` and `defsym` values accept the same syntax as source
-integer literals: optional `+` or `-`, decimal or `0x`/`0b`/`0o` prefixes, and
-underscore separators. Negative values and values outside JavaScript's safe
-integer range are rejected. `baseAddress` changes symbol and record addresses
-but does not pad flat binary output.
+`AssembleOptions` is not itself exported.
 
-### Binary output
+The CLI parses and validates `--march=ISA` into an extension set. Programmatic
+callers pass that set directly through `extensions`; there is no ISA-string
+parsing inside the library. For example, the equivalent of `-march=rv64imc` is
+`new Set(['i', 'm', 'c'])`, and `g`-expanded sets must already include the
+implied extensions.
+
+`defsym` values accept the same syntax as source integer literals and must be
+nonnegative safe integers. A `defsym` that names an already-defined source
+label is an error.
+
+### Example
 
 ```ts
 import { writeFile } from 'node:fs/promises';
 import { assemble } from 'risc-v-asm';
 
-// Assemble source text directly
 const chunks: Uint8Array[] = [];
 for await (const chunk of assemble('addi x1, x0, 42\nnop')) {
   chunks.push(chunk);
 }
-await writeFile('program.bin', Buffer.concat(chunks));
+await writeFile('program.o', Buffer.concat(chunks));
 ```
 
-To assemble files instead, pass their paths:
+Assemble files with options:
 
 ```ts
 import { assemble } from 'risc-v-asm';
 
-const output = assemble(['startup.s', 'main.s'], {
-  baseAddress: '0x8000_0000',
+const object = assemble(['startup.s', 'main.s'], {
   defsym: ['stack_top=0x8001_0000'],
+  extensions: new Set(['i', 'm']),
+  marchAttr: true,
 });
-for await (const chunk of output) {
-  process.stdout.write(chunk);
-}
-```
-
-### Intel HEX output
-
-With `format: 'ihex'`, every yielded `Uint8Array` contains UTF-8 text. Records
-include their trailing newline. Data records contain at most 16 bytes, never
-cross a 64 KiB boundary, and include extended-linear-address records and correct
-checksums. The stream ends with `:00000001FF\n`.
-
-```ts
-import { assemble } from 'risc-v-asm';
-
-const decoder = new TextDecoder();
-for await (const chunk of assemble('nop', { format: 'ihex', baseAddress: 0x1000 })) {
-  process.stdout.write(decoder.decode(chunk));
-}
+for await (const chunk of object) process.stdout.write(chunk);
 ```
 
 ### Errors
 
-Errors are raised while the returned generator is consumed. Invalid options
-(format, ISA, ABI, address, `defsym` values) fail before input is opened.
-File I/O failures, unknown mnemonics, malformed or duplicate labels, invalid
-`li` operands, and address overflow also fail during iteration. Source-layout
-errors include line numbers. Intel HEX conversion additionally rejects output
-that would exceed the 32-bit address space.
+Errors are raised while the generator is consumed, with source locations
+reported as `name:line:` (line numbers are 1-based). Malformed `defsym` values
+fail before input is opened. Unknown mnemonics, unsupported directives,
+malformed or duplicate labels, invalid `li` operands, out-of-range values,
+operator/format mismatches, and address overflow all fail during iteration.
+
+### Streaming behavior
+
+- `.text` bytes are streamed one instruction chunk at a time.
+- `.data` and `.rodata` bytes are buffered until all instructions are emitted.
+- Relocation records and symbol/string tables are proportional to symbol
+  count.
 
 ---
 

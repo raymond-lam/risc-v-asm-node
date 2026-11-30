@@ -45,7 +45,7 @@ const packageBoundaryOverrides = packageRoots.map((root) => ({
 }));
 
 export default defineConfig({
-  plugins: ['typescript'],
+  plugins: ['typescript', 'import'],
   categories: {
     correctness: 'off',
     suspicious: 'off',
@@ -66,6 +66,9 @@ export default defineConfig({
     'no-bitwise': 'off',
     complexity: ['error', 15],
     'no-restricted-imports': restrictedImports(),
+    // One export style everywhere: inline named exports at the declaration.
+    // Barrels (`index.ts`) re-export by name. `export default` is banned.
+    'import/no-default-export': 'error',
     'typescript/no-explicit-any': 'error',
     'typescript/ban-ts-comment': 'error',
     'typescript/ban-types': 'error',
@@ -89,7 +92,7 @@ export default defineConfig({
         'typescript/no-floating-promises': 'off',
         complexity: 'off',
       },
-      plugins: ['typescript'],
+      plugins: ['typescript', 'import'],
     },
   ],
 });

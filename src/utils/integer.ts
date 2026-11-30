@@ -14,18 +14,23 @@
  * limitations under the License.
  */
 
+// Match a complete optionally signed decimal, hex, binary, or octal literal.
+// Digit runs may contain underscore separators; no whitespace or other text is allowed.
+const INTEGER_LITERAL = /^[+-]?(?:0[xX][0-9a-fA-F_]+|0[bB][01_]+|0[oO][0-7_]+|[0-9][0-9_]*)$/;
+
 /**
- * Convert a BigInt to a nonnegative safe integer.
+ * Parse a decimal, hexadecimal, binary, or octal integer literal.
  *
- * @param value - BigInt value to convert.
- * @param description - Human-readable option name used in error messages.
- * @returns The value as a JavaScript safe integer.
- * @throws Error if the value is negative or outside the safe-integer range.
+ * @param text - Literal text with an optional sign and underscore separators.
+ * @returns The parsed BigInt, or `null` when the text is not an integer literal.
  */
-export const safeInteger = (value: bigint, description: string): number => {
-  const converted = Number(value);
-  if (!Number.isSafeInteger(converted) || BigInt(converted) !== value || converted < 0) {
-    throw new Error(`${description} must be a nonnegative safe integer, got ${value}`);
+export const parseIntegerLiteral = (text: string): bigint | null => {
+  if (!INTEGER_LITERAL.test(text)) return null;
+  try {
+    const normalized = text.replaceAll('_', '');
+    const magnitude = BigInt(normalized.replace(/^[+-]/, ''));
+    return normalized.startsWith('-') ? -magnitude : magnitude;
+  } catch {
+    return null;
   }
-  return converted;
 };

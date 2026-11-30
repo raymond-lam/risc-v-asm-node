@@ -43,3 +43,50 @@ export const bytes16 = (value: number): Uint8Array => {
   bytes[1] = (value >>> 8) & 0xff;
   return bytes;
 };
+
+/**
+ * Serialize a nonnegative value into a 64-bit little-endian byte sequence.
+ * JavaScript numbers can represent at most 53-bit integers precisely, so the
+ * caller must ensure that the value fits within the safe integer range.
+ *
+ * @param value - Nonnegative integer to serialize.
+ * @returns An eight-byte little-endian `Uint8Array`.
+ */
+export const bytes64 = (value: number): Uint8Array => {
+  // JavaScript's >> operator masks the shift count to 5 bits (32-bit), so
+  // value >> 32 would equal value >> 0 for non-negative values.  Use
+  // integer division to obtain the upper 32 bits safely.
+  const low32 = value & 0xffff_ffff;
+  const high32 = Math.floor(value / 0x1_0000_0000) & 0xffff_ffff;
+  const bytes = new Uint8Array(8);
+  bytes[0] = low32 & 0xff;
+  bytes[1] = (low32 >>> 8) & 0xff;
+  bytes[2] = (low32 >>> 16) & 0xff;
+  bytes[3] = (low32 >>> 24) & 0xff;
+  bytes[4] = high32 & 0xff;
+  bytes[5] = (high32 >>> 8) & 0xff;
+  bytes[6] = (high32 >>> 16) & 0xff;
+  bytes[7] = (high32 >>> 24) & 0xff;
+  return bytes;
+};
+
+/**
+ * Write an integer into a buffer in little-endian byte order.
+ *
+ * @param target - Destination buffer.
+ * @param offset - Byte offset to write at.
+ * @param value - Value to write; negatives are stored two's complement.
+ * @param size - Element width in bytes.
+ */
+export const writeInteger = (
+  target: Uint8Array,
+  offset: number,
+  value: bigint,
+  size: number
+): void => {
+  const width = BigInt(size * 8);
+  const bits = value < 0n ? value + (1n << width) : value;
+  for (let index = 0; index < size; index += 1) {
+    target[offset + index] = Number((bits >> BigInt(index * 8)) & 0xffn);
+  }
+};

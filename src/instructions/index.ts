@@ -14,6 +14,5 @@
  * limitations under the License.
  */
 
-export { default as INSTRUCTION_MAP } from '#instructions/instruction-map';
-export { resolveOperands } from '#instructions/operands';
-export type { InstructionSignature } from '#instructions/operands';
+export { INSTRUCTION_MAP } from '#instructions/instruction-map';
+export type { InstructionSignature } from '#instructions/instruction-map';
