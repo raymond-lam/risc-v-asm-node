@@ -24,7 +24,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 
 import { INSTRUCTION_MAP } from '#instructions';
-import { summarizeLayout } from '#assemble/layout';
+import { summarizeLayout } from '#layout';
 import { sourceStatements } from '#testing/stream';
 
 test('symbols use exact cumulative byte addresses across mixed lengths', async () => {

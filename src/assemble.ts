@@ -16,10 +16,10 @@
 
 /* oxlint-disable func-style -- Async generators cannot be written as arrow functions. */
 
-import { encode } from '#assemble/encode';
-import { parseMarch, validateMarch } from '#march';
-import { computeElfParts, writeElfStream } from '#assemble/elf';
-import { summarizeLayout } from '#assemble/layout';
+import { parseMarch, assertValidMarch } from '#march';
+import { encode } from '#encode';
+import { summarizeLayout } from '#layout';
+import { computeElfParts, writeElfStream } from '#elf';
 import { parse } from '#parse';
 import fileLines from '#utils/fileLines';
 import type { SourceLine } from '#utils/sourceLine';
@@ -65,7 +65,7 @@ export async function* assemble(
   const marchValue = options.march;
   if (marchValue !== undefined) {
     const parsed = parseMarch(marchValue);
-    validateMarch(marchValue, parsed);
+    assertValidMarch(marchValue, parsed);
     allowedExtensions = { set: parsed, isa: marchValue };
   }
 

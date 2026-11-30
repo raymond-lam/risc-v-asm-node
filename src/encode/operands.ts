@@ -18,7 +18,7 @@
 // InstructionSignature; this module contains no source statement parsing.
 
 import { parseIntegerLiteral } from '#utils/integer';
-import { parseOperator, resolveRegister } from '#parse';
+import { CSR_NAMES, parseOperator, resolveRegister } from '#parse';
 import type { InstructionSignature } from '#instructions';
 
 type EncodeContext = Readonly<{
@@ -32,7 +32,7 @@ type EncodeContext = Readonly<{
 const OFFSET_BASE_OPERAND = /^(.*)\(([^()]+)\)$/;
 
 /**
- * Validate a compressed load/store offset.
+ * Assert a compressed load/store offset is valid.
  * @param offset - Byte offset (must be nonnegative).
  * @param scaling - Right shift amount (2 for word, 3 for double).
  * @param bits - Number of bits available after shifting.
@@ -40,7 +40,7 @@ const OFFSET_BASE_OPERAND = /^(.*)\(([^()]+)\)$/;
  * @param minShifted - Minimum allowed shifted value (default 0).
  * @throws Error if offset is misaligned or out of range.
  */
-const validateCompressedOffset = (
+const assertValidCompressedOffset = (
   offset: number,
   scaling: number,
   bits: number,
@@ -263,21 +263,21 @@ const resolveAddress = (
       // c.lw/c.sw: uimm[5:3] sits at instruction [12:10] and instruction [6:5]
       // holds uimm[2] at bit 6 and uimm[6] at bit 5.
       case 'cOffsetHiWord': {
-        validateCompressedOffset(offset, 2, 5, 'c.lw/c.sw offset');
+        assertValidCompressedOffset(offset, 2, 5, 'c.lw/c.sw offset');
         return (offset >> 3) & 0x7;
       }
       case 'cOffsetLoWord': {
-        validateCompressedOffset(offset, 2, 5, 'c.lw/c.sw offset');
+        assertValidCompressedOffset(offset, 2, 5, 'c.lw/c.sw offset');
         return ((offset >> 6) & 1) | (((offset >> 2) & 1) << 1);
       }
       // c.ld/c.sd/c.fld/c.fsd: uimm[5:3] sits at instruction [12:10] and
       // instruction [6:5] holds uimm[7:6] in numeric order.
       case 'cOffsetHiDouble': {
-        validateCompressedOffset(offset, 3, 5, 'c.ld/c.sd offset');
+        assertValidCompressedOffset(offset, 3, 5, 'c.ld/c.sd offset');
         return (offset >> 3) & 0x7;
       }
       case 'cOffsetLoDouble': {
-        validateCompressedOffset(offset, 3, 5, 'c.ld/c.sd offset');
+        assertValidCompressedOffset(offset, 3, 5, 'c.ld/c.sd offset');
         return (offset >> 6) & 0x3;
       }
       // c.swsp/c.sdsp: the CSS-format imm6 field carries the scattered hardware
@@ -286,36 +286,36 @@ const resolveAddress = (
       // field [5:3] and byte offset [8:6] at field [2:0].
       case 'cOffsetSpWord': {
         requireStackPointer(context.mnemonic, baseText);
-        validateCompressedOffset(offset, 2, 6, `${context.mnemonic} offset`);
+        assertValidCompressedOffset(offset, 2, 6, `${context.mnemonic} offset`);
         return (((offset >> 2) & 0xf) << 2) | ((offset >> 6) & 0x3);
       }
       case 'cOffsetSpDouble': {
         requireStackPointer(context.mnemonic, baseText);
-        validateCompressedOffset(offset, 3, 6, `${context.mnemonic} offset`);
+        assertValidCompressedOffset(offset, 3, 6, `${context.mnemonic} offset`);
         return (((offset >> 3) & 0x7) << 3) | ((offset >> 6) & 0x7);
       }
       // c.lwsp: uimm[5] sits at instruction [12], uimm[4:2] at [6:4] and
       // uimm[7:6] at [3:2].
       case 'cOffsetSpWordHi': {
         requireStackPointer(context.mnemonic, baseText);
-        validateCompressedOffset(offset, 2, 6, `${context.mnemonic} offset`);
+        assertValidCompressedOffset(offset, 2, 6, `${context.mnemonic} offset`);
         return (offset >> 5) & 0x1;
       }
       case 'cOffsetSpWordLo': {
         requireStackPointer(context.mnemonic, baseText);
-        validateCompressedOffset(offset, 2, 6, `${context.mnemonic} offset`);
+        assertValidCompressedOffset(offset, 2, 6, `${context.mnemonic} offset`);
         return (((offset >> 2) & 0x7) << 2) | ((offset >> 6) & 0x3);
       }
       // c.ldsp/c.fldsp: uimm[5] sits at instruction [12], uimm[4:3] at [6:5]
       // and uimm[8:6] at [4:2].
       case 'cOffsetSpDoubleHi': {
         requireStackPointer(context.mnemonic, baseText);
-        validateCompressedOffset(offset, 3, 6, `${context.mnemonic} offset`);
+        assertValidCompressedOffset(offset, 3, 6, `${context.mnemonic} offset`);
         return (offset >> 5) & 0x1;
       }
       case 'cOffsetSpDoubleLo': {
         requireStackPointer(context.mnemonic, baseText);
-        validateCompressedOffset(offset, 3, 6, `${context.mnemonic} offset`);
+        assertValidCompressedOffset(offset, 3, 6, `${context.mnemonic} offset`);
         return (((offset >> 3) & 0x3) << 3) | ((offset >> 6) & 0x7);
       }
       default:
@@ -436,7 +436,7 @@ const numberPartFieldBits = (
 };
 
 /**
- * Validate an immediate against the union of the fields a compressed
+ * Assert an immediate against the union of the fields a compressed
  * instruction splits it across.
  *
  * The bits below the union's lowest field are not encoded anywhere, so the
@@ -455,7 +455,7 @@ const numberPartFieldBits = (
  * union's lowest field are nonzero, or the scaled value does not fit the
  * union's width.
  */
-const validateSplitImmediate = (
+const assertValidSplitImmediate = (
   value: number,
   { lowBit, topBit, signed, nonzero }: ImmediateFieldBits
 ): void => {
@@ -481,6 +481,28 @@ const validateSplitImmediate = (
 };
 
 /**
+ * Resolve a CSR name or numeric address.
+ *
+ * @param text - Canonical CSR name or integer literal.
+ * @param context - Current instruction context, used in diagnostics.
+ * @returns The 12-bit CSR address.
+ * @throws Error if the name is unknown or the numeric address is outside 0..4095.
+ */
+const resolveCsrName = (text: string, context: EncodeContext): number => {
+  const named = CSR_NAMES.get(text.trim().toLowerCase());
+  if (named !== undefined) return named;
+  const literal = parseIntegerLiteral(text);
+  if (literal !== null) {
+    const value = Number(literal);
+    if (Number.isSafeInteger(value) && value >= 0 && value <= 0xfff) return value;
+    throw new Error(`${context.mnemonic}: CSR address ${text} is out of range (0..4095)`);
+  }
+  throw new Error(
+    `${context.mnemonic}: unknown CSR "${text}" (use a known CSR name or an address 0..4095)`
+  );
+};
+
+/**
  * Resolve all operands according to the encoder signature.
  * `operands` are the raw source-text operand strings (trimmed).
  * Returns an array of positional arguments for `entry.encode(...)`.
@@ -500,6 +522,8 @@ export const resolveOperands = (
         return 0;
       case 'register':
         return resolveRegister(operands[arg.sourceOperand]!);
+      case 'csr':
+        return resolveCsrName(operands[arg.sourceOperand]!, context);
       case 'number':
         return resolveNumber(operands[arg.sourceOperand]!, context);
       case 'numberPart': {
@@ -508,7 +532,7 @@ export const resolveOperands = (
         // field that reads this operand, because a single field cannot check the
         // range of the immediate the fields spell together.
         const value = resolveNumber(operands[arg.sourceOperand]!, context);
-        validateSplitImmediate(value, splitFieldBits.get(arg.sourceOperand)!);
+        assertValidSplitImmediate(value, splitFieldBits.get(arg.sourceOperand)!);
         const lowBit = arg.bits[0];
         const partWidth = arg.bits[1] - lowBit + 1;
         return (value >> lowBit) & ((1 << partWidth) - 1);

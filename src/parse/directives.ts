@@ -21,144 +21,29 @@
 // elements with their size and operands, or decoded string contents.
 
 import { parseIntegerLiteral } from '#utils/integer';
-import type { RelocationSpec } from '#parse/relocation';
+import { R_RISCV_32, R_RISCV_64 } from '#relocation';
+import type { RelocationSpec } from '#relocation';
 import { SYMBOL_OFFSET_PATTERN, SYMBOL_PATTERN } from '#parse/labels';
 import type { SourceLocation } from '#utils/sourceLine';
-import { decodeString } from '#utils/string';
+import { decodeString, unquote } from '#utils/string';
+import type { DataOperand, DirectiveStatement, Statement } from '#parse/types';
 
-/** Absolute relocation emitted for a four-byte data element. */
-const R_RISCV_32 = 1;
+/** Built-in section names that directives select without naming a new one. */
+const BUILTIN_SECTIONS: ReadonlySet<string> = new Set(['.text', '.data', '.rodata', '.bss']);
 
-/** Absolute relocation emitted for an eight-byte data element. */
-const R_RISCV_64 = 2;
+/** Fixed-width data directive names mapped to their byte width. */
 
-/** One element of a data directive: a literal, or a symbol plus a constant offset. */
-
-export type DataOperand =
-  | Readonly<{ kind: 'number'; value: bigint }>
-  | Readonly<{ kind: 'symbol'; name: string; offset: bigint }>;
-
-/** Directives that select a section without naming it. */
-
-type SectionSwitchName = '.text' | '.data' | '.rodata' | '.bss';
-
-/** Directives that emit fixed-width data elements. */
-
-type DataDirectiveName =
-  | '.byte'
-  | '.half'
-  | '.short'
-  | '.2byte'
-  | '.word'
-  | '.long'
-  | '.4byte'
-  | '.dword'
-  | '.quad'
-  | '.8byte';
-
-/**
- * One assembly directive, with the semantics its operands imply extracted.
- *
- * Discriminate on `name`, except for the section-switch group, whose members
- * carry no payload beyond the name itself.
- */
-
-export type DirectiveStatement =
-  // Section selection: `.text`, `.data`, `.rodata`, `.bss`.
-  | Readonly<{
-      kind: 'directive';
-      name: SectionSwitchName;
-    }>
-  // `.section NAME[, "FLAGS"[, @TYPE]]`.
-  | Readonly<{
-      kind: 'directive';
-      name: '.section';
-      section: string;
-      /** Raw flag letters such as `ax`, or null when none were given. */
-      flags: string | null;
-      /** Section type without its `@` or `%` prefix, or null when none was given. */
-      sectionType: string | null;
-    }>
-  // `.globl` and `.global`: symbols to export with default visibility.
-  | Readonly<{
-      kind: 'directive';
-      name: '.globl' | '.global';
-      symbols: readonly string[];
-    }>
-  // `.align` and `.p2align`: alignment expressed as a power-of-two exponent.
-  | Readonly<{
-      kind: 'directive';
-      name: '.align' | '.p2align';
-      /** Exponent as written. */
-      exponent: number;
-      /** Byte boundary the exponent expands to. */
-      alignment: number;
-      /** Fill byte, or null to let the section choose. */
-      fill: number | null;
-      /** Largest padding tolerated before alignment is skipped, or null. */
-      maxSkip: number | null;
-    }>
-  // `.balign`: alignment expressed directly in bytes.
-  | Readonly<{
-      kind: 'directive';
-      name: '.balign';
-      alignment: number;
-      fill: number | null;
-      maxSkip: number | null;
-    }>
-  // Fixed-width data: `.byte`, `.half`, `.word`, `.dword`, and their aliases.
-  | Readonly<{
-      kind: 'directive';
-      name: DataDirectiveName;
-      /** Bytes per element. */
-      elementSize: number;
-      operands: readonly DataOperand[];
-    }>
-  // NUL-terminated strings, already decoded from their source escapes.
-  | Readonly<{
-      kind: 'directive';
-      name: '.string' | '.asciz';
-      /** Decoded contents; a terminating NUL is implied, not included. */
-      strings: readonly string[];
-    }>
-  // Reserved space.
-  | Readonly<{
-      kind: 'directive';
-      name: '.zero' | '.space';
-      size: number;
-      fill: number | null;
-    }>;
-
-/** Bytes per element for each fixed-width data directive. */
-
-const ELEMENT_SIZES: Readonly<Record<DataDirectiveName, number>> = {
-  '.byte': 1,
-  '.half': 2,
-  '.short': 2,
-  '.2byte': 2,
-  '.word': 4,
-  '.long': 4,
-  '.4byte': 4,
-  '.dword': 8,
-  '.quad': 8,
-  '.8byte': 8,
-};
-
-// Directives that may appear in .bss, which holds no bytes in the file.
-
-export const BSS_DIRECTIVES: ReadonlySet<string> = new Set([
-  '.zero',
-  '.space',
-  '.align',
-  '.p2align',
-  '.balign',
-  '.globl',
-  '.global',
-  '.section',
-  '.text',
-  '.data',
-  '.rodata',
-  '.bss',
+const ELEMENT_SIZES: ReadonlyMap<string, number> = new Map([
+  ['.byte', 1],
+  ['.half', 2],
+  ['.short', 2],
+  ['.2byte', 2],
+  ['.word', 4],
+  ['.long', 4],
+  ['.4byte', 4],
+  ['.dword', 8],
+  ['.quad', 8],
+  ['.8byte', 8],
 ]);
 
 /**
@@ -186,29 +71,10 @@ export const assertDirectiveAllowed = (
   section: string,
   source: SourceLocation
 ): void => {
-  if (section === '.bss' && !BSS_DIRECTIVES.has(name)) {
+  if (section === '.bss' && !BSS_DIRECTIVES_IN_BSS.has(name)) {
     throw new Error(`${source.name}:${source.line}: "${name}" is not allowed in .bss`);
   }
 };
-
-/**
- * Whether a directive name selects a section without naming it.
- *
- * @param name - Lowercased directive name.
- * @returns True for `.text`, `.data`, `.rodata`, and `.bss`.
- */
-
-const isSectionSwitch = (name: string): name is SectionSwitchName =>
-  name === '.text' || name === '.data' || name === '.rodata' || name === '.bss';
-
-/**
- * Whether a directive name emits fixed-width data elements.
- *
- * @param name - Lowercased directive name.
- * @returns True for `.byte`, `.half`, `.word`, `.dword`, and their aliases.
- */
-
-const isDataDirective = (name: string): name is DataDirectiveName => name in ELEMENT_SIZES;
 
 /**
  * Parse one element of a data directive.
@@ -239,23 +105,6 @@ const parseDataOperand = (text: string, source: SourceLocation): DataOperand => 
 };
 
 /**
- * Decode a string operand, rejecting anything that is not a quoted literal.
- *
- * @param text - Operand text.
- * @param source - Location used in error messages.
- * @returns The decoded contents, without a terminating NUL.
- * @throws Error if the operand is not a double-quoted string.
- */
-
-const decodeOperand = (text: string, source: SourceLocation): string => {
-  const decoded = decodeString(text);
-  if (decoded === null) {
-    throw new Error(`${source.name}:${source.line}: expected a quoted string, got "${text}"`);
-  }
-  return decoded;
-};
-
-/**
  * Extract the payload of `.section`.
  *
  * @param texts - Operand texts: name, optional flag letters, optional type.
@@ -263,15 +112,13 @@ const decodeOperand = (text: string, source: SourceLocation): string => {
  * @returns The section name, flag letters, and type.
  */
 
-const sectionFields = (
+const parseSectionFields = (
   texts: readonly string[],
   source: SourceLocation
 ): { section: string; flags: string | null; sectionType: string | null } => {
   if (texts.length === 0) {
     throw new Error(`${source.name}:${source.line}: .section requires a section name`);
   }
-  const unquote = (text: string): string =>
-    text.length >= 2 && text.startsWith('"') && text.endsWith('"') ? text.slice(1, -1) : text;
   const flags = texts[1] === undefined ? null : unquote(texts[1]);
   const rawType = texts[2];
   const sectionType = rawType === undefined ? null : rawType.replace(/^[@%]/, '').toLowerCase();
@@ -286,7 +133,7 @@ const sectionFields = (
  * @returns The alignment request as written, fill byte, and max skip.
  */
 
-const alignmentFields = (
+const parseAlignmentFields = (
   texts: readonly string[],
   source: SourceLocation
 ): { request: number; fill: number | null; maxSkip: number | null } => {
@@ -303,23 +150,6 @@ const alignmentFields = (
 };
 
 /**
- * Expand a power-of-two alignment exponent into a byte boundary.
- *
- * @param exponent - Alignment exponent.
- * @param source - Location used in error messages.
- * @returns The byte boundary.
- * @throws Error if the boundary is too large to represent exactly.
- */
-
-const powerOfTwoAlignment = (exponent: number, source: SourceLocation): number => {
-  const alignment = 2 ** exponent;
-  if (!Number.isSafeInteger(alignment)) {
-    throw new Error(`${source.name}:${source.line}: alignment out of range: 2^${exponent}`);
-  }
-  return alignment;
-};
-
-/**
  * Extract the payload of `.zero` or `.space`.
  *
  * @param name - Directive name, for error messages.
@@ -328,7 +158,7 @@ const powerOfTwoAlignment = (exponent: number, source: SourceLocation): number =
  * @returns The reserved size and fill byte.
  */
 
-const spaceFields = (
+const parseSpaceFields = (
   name: string,
   texts: readonly string[],
   source: SourceLocation
@@ -353,7 +183,7 @@ const spaceFields = (
  * @throws Error if an operand is not a symbol name.
  */
 
-const symbolFields = (
+const parseSymbolFields = (
   texts: readonly string[],
   source: SourceLocation
 ): { symbols: readonly string[] } => {
@@ -388,139 +218,172 @@ export const parseDirective = (
   source: SourceLocation
 ): DirectiveStatement => {
   const name = token.toLowerCase();
-  const base = { kind: 'directive' } as const;
+  const base = { name };
 
-  if (isSectionSwitch(name)) {
+  // Section-switch directives take no operands.
+  if (BUILTIN_SECTIONS.has(name)) {
     if (texts.length > 0) {
       throw new Error(`${source.name}:${source.line}: "${name}" takes no operands`);
     }
     return { ...base, name };
   }
 
-  if (isDataDirective(name)) {
+  // Fixed-width data directives carry an element size from the lookup table.
+  if (ELEMENT_SIZES.has(name)) {
     return {
       ...base,
       name,
-      elementSize: ELEMENT_SIZES[name],
+      elementSize: ELEMENT_SIZES.get(name)!,
       operands: texts.map((text) => parseDataOperand(text, source)),
     };
   }
 
   switch (name) {
     case '.section':
-      return { ...base, name, ...sectionFields(texts, source) };
+      return { ...base, name, ...parseSectionFields(texts, source) };
     case '.globl':
     case '.global':
-      return { ...base, name, ...symbolFields(texts, source) };
+      return { ...base, name, ...parseSymbolFields(texts, source) };
     case '.align':
     case '.p2align': {
-      const { request, fill, maxSkip } = alignmentFields(texts, source);
-      return {
-        ...base,
-        name,
-        exponent: request,
-        alignment: powerOfTwoAlignment(request, source),
-        fill,
-        maxSkip,
-      };
+      const { request, fill, maxSkip } = parseAlignmentFields(texts, source);
+      const alignment = 2 ** request;
+      if (!Number.isSafeInteger(alignment)) {
+        throw new Error(`${source.name}:${source.line}: alignment out of range: 2^${request}`);
+      }
+      return { ...base, name, exponent: request, alignment, fill, maxSkip };
     }
     case '.balign': {
-      const { request, fill, maxSkip } = alignmentFields(texts, source);
+      const { request, fill, maxSkip } = parseAlignmentFields(texts, source);
       return { ...base, name, alignment: request, fill, maxSkip };
     }
     case '.string':
     case '.asciz':
-      return { ...base, name, strings: texts.map((text) => decodeOperand(text, source)) };
+      return {
+        ...base,
+        name,
+        strings: texts.map((text) => {
+          const d = decodeString(text);
+          if (d === null)
+            throw new Error(
+              `${source.name}:${source.line}: expected a quoted string, got "${text}"`
+            );
+          return d;
+        }),
+      };
     case '.zero':
     case '.space':
-      return { ...base, name, ...spaceFields(name, texts, source) };
+      return { ...base, name, ...parseSpaceFields(name, texts, source) };
     default:
       throw new Error(`${source.name}:${source.line}: unsupported directive "${token}"`);
   }
 };
 
 /** What one directive contributes to its section. */
-export type DirectivePlacement = Readonly<{
-  /** Bytes the directive itself occupies, excluding alignment padding. */
-  size: number;
-  relocations: readonly RelocationSpec[];
-  /** Byte boundary an alignment directive requests, or 0 when none. */
-  alignment: number;
-}>;
+// Directive-placement model used exclusively within this file.
 
 /**
- * Bytes an alignment directive requests, or 0 for anything else.
+ * Combine a directive payload with the position it was assigned.
  *
- * @param directive - Directive statement.
- * @returns The requested byte boundary, or 0.
- */
-const requestedAlignment = (directive: DirectiveStatement): number =>
-  directive.name === '.align' || directive.name === '.p2align' || directive.name === '.balign'
-    ? directive.alignment
-    : 0;
-
-/**
- * Resolve the size, relocations, and requested alignment of one directive.
- *
- * @param directive - Directive statement.
+ * @param directive - Directive payload.
+ * @param labels - Labels attached to the statement.
+ * @param source - Location of the statement.
  * @param section - Section the directive appears in.
  * @param address - Address of the directive's first byte.
- * @param line - Source line for error context.
- * @returns The directive's size, relocations, and requested alignment.
- * @throws Error if the directive names a section this assembler does not emit.
+ * @returns The placed directive statement.
+ * @throws Error if a fixed-width data element is out of range.
  */
+
+// ── Internal types ───────────────────────────────────────────────────────────
+
+// Directives permitted in .bss — used only by assertDirectiveAllowed internally.
+const BSS_DIRECTIVES_IN_BSS: ReadonlySet<string> = new Set([
+  '.zero',
+  '.space',
+  '.align',
+  '.p2align',
+  '.balign',
+  '.globl',
+  '.global',
+  '.section',
+  '.text',
+  '.data',
+  '.rodata',
+  '.bss',
+]);
+
 export const placeDirective = (
   directive: DirectiveStatement,
+  labels: readonly string[],
+  source: SourceLocation,
   section: string,
-  address: number,
-  line: number
-): DirectivePlacement => {
-  const alignment = requestedAlignment(directive);
+  address: number
+): Statement => {
+  const alignment = 'alignment' in directive ? directive.alignment : 0;
+  let size = 0;
+  const relocations: RelocationSpec[] = [];
 
-  if (directive.name === '.section') {
-    // Any section name is accepted; only the walk decides what gets emitted.
-    return { size: 0, relocations: [], alignment };
-  }
-  if (directive.name === '.zero' || directive.name === '.space') {
-    return { size: directive.size, relocations: [], alignment };
-  }
-  if (directive.name === '.string' || directive.name === '.asciz') {
+  // Order matters: `size` is a common field on all placed statements.
+  // Check unique payloads first.
+  if ('strings' in directive) {
+    // String literals (.string or .asciz). Carries `strings`.
     const encoder = new TextEncoder();
-    const size = directive.strings.reduce(
-      (total, text) => total + encoder.encode(text).length + 1,
+    const strings = directive.strings;
+    size = strings.reduce(
+      (total: number, text: string) => total + encoder.encode(text).length + 1,
       0
     );
-    return { size, relocations: [], alignment };
-  }
-  if (!('elementSize' in directive)) {
-    // Section switches, visibility declarations, and alignment take no bytes here.
-    return { size: 0, relocations: [], alignment };
+  } else if ('size' in directive && !('elementSize' in directive)) {
+    // Reserved space (.zero or .space). Carries `size` but no `elementSize`.
+    size = directive.size;
+  } else if ('elementSize' in directive) {
+    // Fixed-width data: each element is `elementSize` bytes, and a symbol element
+    // needs an absolute relocation of matching width.
+    const data = directive as Extract<
+      DirectiveStatement,
+      { elementSize: number; operands: readonly DataOperand[] }
+    >;
+    const elementSize = data.elementSize;
+    const limit = 1n << BigInt(elementSize * 8);
+    data.operands.forEach((operand, index) => {
+      if (operand.kind === 'number') {
+        // Accept the signed minimum through the unsigned maximum of the element.
+        if (operand.value < -(limit >> 1n) || operand.value >= limit) {
+          throw new Error(
+            `value ${operand.value} does not fit in ${elementSize} byte(s) at line ${source.line}`
+          );
+        }
+        return;
+      }
+      relocations.push({
+        offset: address + index * elementSize,
+        section,
+        type: elementSize === 8 ? R_RISCV_64 : R_RISCV_32,
+        symbolName: operand.name,
+        addend: Number(operand.offset),
+      });
+    });
+    size = data.operands.length * elementSize;
   }
 
-  // Fixed-width data: each element is `elementSize` bytes, and a symbol element
-  // needs an absolute relocation of matching width.
-  const elementSize = directive.elementSize;
-  const limit = 1n << BigInt(elementSize * 8);
-  const relocations: RelocationSpec[] = [];
-  directive.operands.forEach((operand, index) => {
-    if (operand.kind === 'number') {
-      // Accept the signed minimum through the unsigned maximum of the element.
-      if (operand.value < -(limit >> 1n) || operand.value >= limit) {
-        throw new Error(
-          `value ${operand.value} does not fit in ${elementSize} byte(s) at line ${line}`
-        );
-      }
-      return;
-    }
-    relocations.push({
-      offset: address + index * elementSize,
-      section,
-      type: elementSize === 8 ? R_RISCV_64 : R_RISCV_32,
-      symbolName: operand.name,
-      addend: Number(operand.offset),
-    });
-  });
-  return { size: directive.operands.length * elementSize, relocations, alignment };
+  let padding = 0;
+  if (alignment > 0) {
+    padding = (alignment - (address % alignment)) % alignment;
+    const maxSkip =
+      'maxSkip' in directive && typeof directive.maxSkip === 'number' ? directive.maxSkip : null;
+    if (maxSkip !== null && padding > maxSkip) padding = 0;
+  }
+  return {
+    ...directive,
+    labels,
+    source,
+    section,
+    address,
+    size: padding + size,
+    alignment,
+    relocations,
+    compressed: section === '.text' && padding > 0 && padding % 4 !== 0,
+  };
 };
 /**
  * Resolve the section a directive selects, if it selects one.
@@ -528,15 +391,16 @@ export const placeDirective = (
  * @param directive - Directive statement.
  * @returns The selected section name, or null when the directive is not a switch.
  */
-export const switchedSection = (directive: DirectiveStatement): string | null => {
-  if (directive.name === '.section') return directive.section;
-  if (
-    directive.name === '.text' ||
-    directive.name === '.data' ||
-    directive.name === '.rodata' ||
-    directive.name === '.bss'
-  ) {
-    return directive.name;
-  }
+export const sectionDirectiveTarget = (directive: DirectiveStatement): string | null => {
+  if ('section' in directive) return directive.section;
+  // Section switches carry nothing beyond `name`; everything else has extra payload.
+  const hasPayload =
+    'alignment' in directive ||
+    'symbols' in directive ||
+    'exponent' in directive ||
+    'elementSize' in directive ||
+    'strings' in directive ||
+    'size' in directive;
+  if (!hasPayload) return directive.name;
   return null;
 };

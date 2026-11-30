@@ -221,7 +221,7 @@ export const parseMarch = (isa: string): ReadonlySet<string> => {
 };
 
 /**
- * Validate that every extension in the given set is known and supported.
+ * Assert that every extension in the given set is known and supported.
  * Unsupported extensions that appear in no INSTRUCTION_MAP entry produce an
  * error naming the unsupported extension and listing supported ones in a
  * compact form.
@@ -230,7 +230,7 @@ export const parseMarch = (isa: string): ReadonlySet<string> => {
  * @param extensions - The expanded extension set.
  * @throws Error if any extension is not in KNOWN_EXTENSIONS.
  */
-export const validateMarch = (isa: string, extensions: ReadonlySet<string>): void => {
+export const assertValidMarch = (isa: string, extensions: ReadonlySet<string>): void => {
   const unsupported: string[] = [];
   for (const ext of extensions) {
     if (!KNOWN_EXTENSIONS.has(ext)) {

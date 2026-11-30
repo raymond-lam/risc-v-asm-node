@@ -17,7 +17,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 
-import { missingExtension, parseMarch, validateMarch } from '#march';
+import { missingExtension, parseMarch, assertValidMarch } from '#march';
 
 test('parseMarch: rv64imc parses to i,m,c', () => {
   const set = parseMarch('rv64imc');
@@ -105,14 +105,14 @@ test('parseMarch: unknown single-letter extension throws', () => {
   assert.throws(() => parseMarch('rv64ix'), /Unknown extension/);
 });
 
-test('validateMarch: known extensions pass', () => {
+test('assertValidMarch: known extensions pass', () => {
   const set = parseMarch('rv64imafdc');
-  validateMarch('rv64imafdc', set);
+  assertValidMarch('rv64imafdc', set);
 });
 
-test('validateMarch: unknown extension throws', () => {
+test('assertValidMarch: unknown extension throws', () => {
   const bad = new Set(['i', 'm', 'unknown_ext']);
-  assert.throws(() => validateMarch('rv64im_unknown_ext', bad), /Unsupported extension/);
+  assert.throws(() => assertValidMarch('rv64im_unknown_ext', bad), /Unsupported extension/);
 });
 
 test('missingExtension: returns null when all present', () => {
@@ -134,9 +134,9 @@ test('missingExtension: first missing atom returned', () => {
   assert.strictEqual(missingExtension(['a', 'v'], allowed), 'a');
 });
 
-test('validateMarch: internal system atoms are known', () => {
+test('assertValidMarch: internal system atoms are known', () => {
   // 'system' and 's' are in KNOWN_EXTENSIONS (used by system instructions),
   // so they should pass validation.
   const set = new Set(['i', 'system']);
-  validateMarch('rv64i_system', set);
+  assertValidMarch('rv64i_system', set);
 });

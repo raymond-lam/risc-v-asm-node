@@ -16,14 +16,15 @@
 
 import * as canonical from '#instructions/canonical';
 import * as pseudo from '#instructions/pseudo';
-import * as relocations from '#instructions/relocation-types';
+import * as relocations from '#relocation';
 
 export type InstructionSignature = {
-  readonly sourceSignature: readonly ('register' | 'number' | 'address')[];
+  readonly sourceSignature: readonly ('register' | 'number' | 'address' | 'csr')[];
   readonly encoderSignature: readonly (
     | { readonly type: 'constant'; readonly value: number }
     | { readonly type: 'generatedLabel'; readonly sourceOperand: number }
     | { readonly type: 'register'; readonly sourceOperand: number }
+    | { readonly type: 'csr'; readonly sourceOperand: number }
     | { readonly type: 'number'; readonly sourceOperand: number; readonly relocationType?: number }
     | {
         readonly type: 'numberPart';
@@ -15159,11 +15160,11 @@ const INSTRUCTION_MAP: ReadonlyMap<
       instructionSize: 4,
       signatures: [
         {
-          sourceSignature: ['register', 'register', 'number'] as const,
+          sourceSignature: ['register', 'csr', 'register'] as const,
           encoderSignature: [
             { type: 'register', sourceOperand: 0 },
-            { type: 'register', sourceOperand: 1 },
-            { type: 'number', sourceOperand: 2 },
+            { type: 'register', sourceOperand: 2 },
+            { type: 'csr', sourceOperand: 1 },
           ] as const,
         },
       ],
@@ -15177,11 +15178,11 @@ const INSTRUCTION_MAP: ReadonlyMap<
       instructionSize: 4,
       signatures: [
         {
-          sourceSignature: ['register', 'register', 'number'] as const,
+          sourceSignature: ['register', 'csr', 'register'] as const,
           encoderSignature: [
             { type: 'register', sourceOperand: 0 },
-            { type: 'register', sourceOperand: 1 },
-            { type: 'number', sourceOperand: 2 },
+            { type: 'register', sourceOperand: 2 },
+            { type: 'csr', sourceOperand: 1 },
           ] as const,
         },
       ],
@@ -15195,11 +15196,11 @@ const INSTRUCTION_MAP: ReadonlyMap<
       instructionSize: 4,
       signatures: [
         {
-          sourceSignature: ['register', 'register', 'number'] as const,
+          sourceSignature: ['register', 'csr', 'register'] as const,
           encoderSignature: [
             { type: 'register', sourceOperand: 0 },
-            { type: 'register', sourceOperand: 1 },
-            { type: 'number', sourceOperand: 2 },
+            { type: 'register', sourceOperand: 2 },
+            { type: 'csr', sourceOperand: 1 },
           ] as const,
         },
       ],
@@ -15213,10 +15214,10 @@ const INSTRUCTION_MAP: ReadonlyMap<
       instructionSize: 4,
       signatures: [
         {
-          sourceSignature: ['register', 'number', 'number'] as const,
+          sourceSignature: ['register', 'csr', 'number'] as const,
           encoderSignature: [
             { type: 'register', sourceOperand: 0 },
-            { type: 'number', sourceOperand: 1 },
+            { type: 'csr', sourceOperand: 1 },
             { type: 'number', sourceOperand: 2 },
           ] as const,
         },
@@ -15231,10 +15232,10 @@ const INSTRUCTION_MAP: ReadonlyMap<
       instructionSize: 4,
       signatures: [
         {
-          sourceSignature: ['register', 'number', 'number'] as const,
+          sourceSignature: ['register', 'csr', 'number'] as const,
           encoderSignature: [
             { type: 'register', sourceOperand: 0 },
-            { type: 'number', sourceOperand: 1 },
+            { type: 'csr', sourceOperand: 1 },
             { type: 'number', sourceOperand: 2 },
           ] as const,
         },
@@ -15249,10 +15250,10 @@ const INSTRUCTION_MAP: ReadonlyMap<
       instructionSize: 4,
       signatures: [
         {
-          sourceSignature: ['register', 'number', 'number'] as const,
+          sourceSignature: ['register', 'csr', 'number'] as const,
           encoderSignature: [
             { type: 'register', sourceOperand: 0 },
-            { type: 'number', sourceOperand: 1 },
+            { type: 'csr', sourceOperand: 1 },
             { type: 'number', sourceOperand: 2 },
           ] as const,
         },
@@ -17352,10 +17353,10 @@ const INSTRUCTION_MAP: ReadonlyMap<
       instructionSize: 4,
       signatures: [
         {
-          sourceSignature: ['register', 'number'] as const,
+          sourceSignature: ['register', 'csr'] as const,
           encoderSignature: [
             { type: 'register', sourceOperand: 0 },
-            { type: 'number', sourceOperand: 1 },
+            { type: 'csr', sourceOperand: 1 },
           ] as const,
         },
       ],
@@ -17369,9 +17370,9 @@ const INSTRUCTION_MAP: ReadonlyMap<
       instructionSize: 4,
       signatures: [
         {
-          sourceSignature: ['number', 'register'] as const,
+          sourceSignature: ['csr', 'register'] as const,
           encoderSignature: [
-            { type: 'number', sourceOperand: 0 },
+            { type: 'csr', sourceOperand: 0 },
             { type: 'register', sourceOperand: 1 },
           ] as const,
         },
@@ -17386,9 +17387,9 @@ const INSTRUCTION_MAP: ReadonlyMap<
       instructionSize: 4,
       signatures: [
         {
-          sourceSignature: ['number', 'register'] as const,
+          sourceSignature: ['csr', 'register'] as const,
           encoderSignature: [
-            { type: 'number', sourceOperand: 0 },
+            { type: 'csr', sourceOperand: 0 },
             { type: 'register', sourceOperand: 1 },
           ] as const,
         },
@@ -17403,9 +17404,9 @@ const INSTRUCTION_MAP: ReadonlyMap<
       instructionSize: 4,
       signatures: [
         {
-          sourceSignature: ['number', 'register'] as const,
+          sourceSignature: ['csr', 'register'] as const,
           encoderSignature: [
-            { type: 'number', sourceOperand: 0 },
+            { type: 'csr', sourceOperand: 0 },
             { type: 'register', sourceOperand: 1 },
           ] as const,
         },
@@ -17420,9 +17421,9 @@ const INSTRUCTION_MAP: ReadonlyMap<
       instructionSize: 4,
       signatures: [
         {
-          sourceSignature: ['number', 'number'] as const,
+          sourceSignature: ['csr', 'number'] as const,
           encoderSignature: [
-            { type: 'number', sourceOperand: 0 },
+            { type: 'csr', sourceOperand: 0 },
             { type: 'number', sourceOperand: 1 },
           ] as const,
         },
@@ -17437,9 +17438,9 @@ const INSTRUCTION_MAP: ReadonlyMap<
       instructionSize: 4,
       signatures: [
         {
-          sourceSignature: ['number', 'number'] as const,
+          sourceSignature: ['csr', 'number'] as const,
           encoderSignature: [
-            { type: 'number', sourceOperand: 0 },
+            { type: 'csr', sourceOperand: 0 },
             { type: 'number', sourceOperand: 1 },
           ] as const,
         },
@@ -17454,9 +17455,9 @@ const INSTRUCTION_MAP: ReadonlyMap<
       instructionSize: 4,
       signatures: [
         {
-          sourceSignature: ['number', 'number'] as const,
+          sourceSignature: ['csr', 'number'] as const,
           encoderSignature: [
-            { type: 'number', sourceOperand: 0 },
+            { type: 'csr', sourceOperand: 0 },
             { type: 'number', sourceOperand: 1 },
           ] as const,
         },

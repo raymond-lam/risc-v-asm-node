@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { resolveOperands } from '#assemble/operands';
+import { resolveOperands } from '#encode/operands';
 import type { InstructionSignature } from '#instructions';
 
 const emptySymbols = new Map<string, number>();

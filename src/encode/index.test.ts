@@ -17,7 +17,8 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 
-import { encode } from '#assemble/encode';
+import { encode } from '#encode';
+import { INSTRUCTION_MAP } from '#instructions';
 import { collectEncode } from '#testing/encode';
 import { sourceLines, sourceStatements } from '#testing/stream';
 
@@ -190,6 +191,63 @@ test('scattered compressed immediates reject the single-immediate form', async (
 
 const encodeOne = async (source: string): Promise<Uint8Array> =>
   (await collectEncode(sourceLines([source]), new Map<string, number>())).textBytes;
+
+test('csrrw accepts CSR names and numeric addresses in (rd, csr, rs1) order', async () => {
+  const named = await collectEncode(sourceLines(['csrrw a0, mstatus, a1']), new Map());
+  assert.deepEqual(named.textBytes, INSTRUCTION_MAP.get('csrrw')!.encode(10, 11, 0x300));
+  assert.deepEqual(named.textBytes, await encodeOne('csrrw a0, 0x300, a1'));
+  assert.strictEqual(named.relocations.length, 0);
+  assert.deepEqual(
+    await encodeOne('csrrw a0, 4095, a1'),
+    INSTRUCTION_MAP.get('csrrw')!.encode(10, 11, 0xfff)
+  );
+});
+
+test('csrrs and csrrc use (rd, csr, rs1) source operand order', async () => {
+  assert.deepEqual(
+    await encodeOne('csrrs a0, misa, x0'),
+    INSTRUCTION_MAP.get('csrrs')!.encode(10, 0, 0x301)
+  );
+  assert.deepEqual(
+    await encodeOne('csrrc a0, mstatus, a1'),
+    INSTRUCTION_MAP.get('csrrc')!.encode(10, 11, 0x300)
+  );
+});
+
+test('immediate CSR instructions accept CSR names', async () => {
+  const cases = [
+    ['csrrwi a0, mstatus, 5', INSTRUCTION_MAP.get('csrrwi')!.encode(10, 0x300, 5)],
+    ['csrrsi a0, mie, 7', INSTRUCTION_MAP.get('csrrsi')!.encode(10, 0x304, 7)],
+    ['csrrci a0, mcause, 9', INSTRUCTION_MAP.get('csrrci')!.encode(10, 0x342, 9)],
+  ] as const;
+  for (const [source, expected] of cases)
+    assert.deepEqual(await encodeOne(source), expected, source);
+});
+
+test('CSR pseudo-instructions accept CSR names', async () => {
+  const cases = [
+    ['csrr a0, mstatus', INSTRUCTION_MAP.get('csrr')!.encode(10, 0x300)],
+    ['csrw mstatus, a0', INSTRUCTION_MAP.get('csrw')!.encode(0x300, 10)],
+    ['csrs satp, a1', INSTRUCTION_MAP.get('csrs')!.encode(0x180, 11)],
+    ['csrc fflags, a2', INSTRUCTION_MAP.get('csrc')!.encode(0x001, 12)],
+    ['csrwi mstatus, 3', INSTRUCTION_MAP.get('csrwi')!.encode(0x300, 3)],
+    ['csrsi mie, 4', INSTRUCTION_MAP.get('csrsi')!.encode(0x304, 4)],
+    ['csrci mcause, 5', INSTRUCTION_MAP.get('csrci')!.encode(0x342, 5)],
+  ] as const;
+  for (const [source, expected] of cases)
+    assert.deepEqual(await encodeOne(source), expected, source);
+});
+
+test('CSR operands reject unknown names and out-of-range addresses', async () => {
+  await assert.rejects(
+    collectEncode(sourceLines(['csrrw a0, notacsr, a1']), new Map()),
+    /unknown CSR/
+  );
+  await assert.rejects(
+    collectEncode(sourceLines(['csrrw a0, 4096, a1']), new Map()),
+    /out of range/
+  );
+});
 
 test('compressed immediates reject values with nonzero bits below the fields', async () => {
   // c.lui scales its immediate by 4096 and c.addi4spn by 4; those low bits are

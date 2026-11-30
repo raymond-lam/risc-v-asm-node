@@ -22,23 +22,22 @@
 import { INSTRUCTION_MAP } from '#instructions';
 import { missingExtension } from '#march';
 import type { InstructionSignature } from '#instructions';
-import { parseOperator } from '#parse/operators';
 import { isRegisterText } from '#parse/registers';
 import { parseIntegerLiteral } from '#utils/integer';
 import { SYMBOL_OFFSET_PATTERN, SYMBOL_PATTERN } from '#parse/labels';
 import type { SourceLocation } from '#utils/sourceLine';
 
-/** A register operand.  Only the spelling is recorded; encoding resolves the number. */
+// ── Operand & instruction statement model ────────────────────────────────────
 
-export type RegisterOperand = Readonly<{
+/** A register operand.  Only the spelling is recorded; encoding resolves the number. */
+type RegisterOperand = Readonly<{
   type: 'register';
   /** As written, for example `a0` or `X10`. */
   name: string;
 }>;
 
 /** An integer literal operand. */
-
-export type NumberOperand = Readonly<{
+type NumberOperand = Readonly<{
   type: 'number';
   value: bigint;
 }>;
@@ -55,8 +54,7 @@ export type NumberOperand = Readonly<{
  *   `%lo(foo)(sp)`   relocation operator over a label, with a base register
  *   `(sp)`           base register only
  */
-
-export type AddressOperand = Readonly<{
+type AddressOperand = Readonly<{
   type: 'address';
   /** Relocation operator without its `%`, or null when none was written. */
   operator: string | null;
@@ -73,8 +71,47 @@ export type AddressOperand = Readonly<{
  * written as.  Keeping the text avoids reconstructing it later, which loses
  * spelling such as `0x10` and any sign the reconstruction forgets.
  */
-export type Operand = Readonly<{ text: string }> &
-  (RegisterOperand | NumberOperand | AddressOperand);
+type Operand = Readonly<{ text: string }> & (RegisterOperand | NumberOperand | AddressOperand);
+
+/** An instruction statement. */
+export type InstructionStatement = Readonly<{
+  kind: 'instruction';
+  /** Lowercased: RISC-V mnemonics are case-insensitive. */
+  mnemonic: string;
+  operands: readonly Operand[];
+  /** Registry signature selected from the source operand count and shapes. */
+  signature: InstructionSignature;
+  /** Operand texts with symbol references replaced by zero, for the encoder. */
+  modifiedOperands: readonly string[];
+  /** Symbols named by operands that need a relocation. */
+  references: readonly string[];
+}>;
+
+// ── Internal types ───────────────────────────────────────────────────────────
+
+/** One parsed relocation operator and its inner expression. */
+type ParsedOperator = Readonly<{
+  operator: string;
+  inner: string;
+}>;
+
+// Match %hi(symbol), %lo(symbol), %pcrel_hi(symbol), %pcrel_lo(symbol)
+// case-insensitively, with no whitespace between the operator and its operand.
+const OPERATOR_PATTERN = /^%((?:hi|lo|pcrel_hi|pcrel_lo))\(([^)]+)\)$/i;
+
+/**
+ * Parse a `%hi`, `%lo`, `%pcrel_hi`, or `%pcrel_lo` operator.
+ *
+ * @param text - Operand text that may be a relocation operator.
+ * @returns The lowercase operator and trimmed inner expression, or null when
+ * the text is not a relocation operator.
+ */
+export const parseOperator = (text: string): ParsedOperator | null => {
+  const match = OPERATOR_PATTERN.exec(text);
+  if (!match) return null;
+  const operator = match[1]!.toLowerCase();
+  return { operator, inner: match[2]!.trim() };
+};
 
 // `offset(base)`: group 1 is the possibly empty offset, group 2 the base text.
 // Nested parentheses are rejected, so a `%hi(foo)` operand cannot match this.
@@ -175,21 +212,6 @@ const parseOperand = (text: string, source: SourceLocation): Operand => {
 
   return { text, ...parseAddress(text, source) };
 };
-
-/** An instruction statement. */
-
-export type InstructionStatement = Readonly<{
-  kind: 'instruction';
-  /** Lowercased: RISC-V mnemonics are case-insensitive. */
-  mnemonic: string;
-  operands: readonly Operand[];
-  /** Registry signature selected from the source operand count and shapes. */
-  signature: InstructionSignature;
-  /** Operand texts with symbol references replaced by zero, for the encoder. */
-  modifiedOperands: readonly string[];
-  /** Symbols named by operands that need a relocation. */
-  references: readonly string[];
-}>;
 
 /**
  * Parse one instruction statement, validating its mnemonic.

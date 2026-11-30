@@ -109,7 +109,7 @@ const normalizeArguments = (argv: readonly string[]): string[] =>
  * @param options - Parsed CLI options.
  * @throws Error for the first unsupported default that lacks an explicit override.
  */
-const validateCliOptions = (options: CliOptions): void => {
+const assertValidCliOptions = (options: CliOptions): void => {
   if (options.mrelax) {
     throw new Error('Linker relaxation is not implemented; use -mno-relax');
   }
@@ -178,7 +178,7 @@ const runCli = async (
         io.stdout.write(TARGET_HELP);
         return;
       }
-      validateCliOptions(options);
+      assertValidCliOptions(options);
       const useStdin = files.length === 0 || files.includes('-');
       const bytes = useStdin
         ? assemble(await stdinText(), {

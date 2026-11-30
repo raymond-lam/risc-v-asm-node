@@ -95,18 +95,27 @@ export const splitArgs = (text: string): readonly string[] =>
 
 // Escape sequences accepted inside a quoted string.  Octal and hex escapes are
 // handled separately because they consume a variable number of characters.
-const ESCAPES: Readonly<Record<string, string>> = {
-  a: '\x07',
-  b: '\b',
-  f: '\f',
-  n: '\n',
-  r: '\r',
-  t: '\t',
-  v: '\v',
-  '\\': '\\',
-  '"': '"',
-  "'": "'",
-};
+const ESCAPES: ReadonlyMap<string, string> = new Map([
+  ['a', '\x07'],
+  ['b', '\b'],
+  ['f', '\f'],
+  ['n', '\n'],
+  ['r', '\r'],
+  ['t', '\t'],
+  ['v', '\v'],
+  ['\\', '\\'],
+  ['"', '"'],
+  ["'", "'"],
+]);
+
+/**
+ * Remove one pair of surrounding double quotes when present.
+ *
+ * @param text - Operand text that may be quoted.
+ * @returns The text without surrounding quotes, or unchanged when unquoted.
+ */
+export const unquote = (text: string): string =>
+  text.length >= 2 && text.startsWith('"') && text.endsWith('"') ? text.slice(1, -1) : text;
 
 /**
  * Decode the escape sequences of a double-quoted string literal.
@@ -128,7 +137,7 @@ export const decodeString = (literal: string): string | null => {
     index += 1;
     const escape = body[index];
     if (escape === undefined) break;
-    const expanded = ESCAPES[escape];
+    const expanded = ESCAPES.get(escape);
     if (expanded !== undefined) {
       decoded += expanded;
       continue;

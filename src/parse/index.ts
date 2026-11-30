@@ -24,138 +24,23 @@
 import {
   parseDirective,
   placeDirective,
-  switchedSection,
+  sectionDirectiveTarget,
   assertDirectiveAllowed,
   assertStartAddress,
   ASSIGNMENT_PATTERN,
 } from '#parse/directives';
-import type { DirectiveStatement } from '#parse/directives';
+import type { Statement } from '#parse/types';
 import { parseInstruction } from '#parse/instructions';
 import { assertInstructionAllowed, placeInstruction } from '#parse/placement';
-import type { InstructionStatement } from '#parse/instructions';
 import { extractLabels, TOKEN_PATTERN } from '#parse/labels';
-import type { RelocationSpec } from '#parse/relocation';
 import type { SourceLine, SourceLocation } from '#utils/sourceLine';
 import { splitArgs, splitOutsideQuotes, stripComment } from '#utils/string';
 
-/** Labels with no following statement to attach to. */
-export type LabelsStatement = Readonly<{ kind: null }>;
-
-/**
- * One statement of assembly source: what it says, where it landed, and how much
- * space it takes.  A single forward walk produces these, because instruction and
- * data sizes depend only on the statement itself and the current cursor — never
- * on a symbol's value.
- */
-export type Statement = Readonly<{
-  /** Labels defined immediately before this statement. */
-  labels: readonly string[];
-  source: SourceLocation;
-  /** Section the statement appears in. */
-  section: string;
-  /** Address of the statement's first byte. */
-  address: number;
-  /** Bytes occupied, including any alignment padding. */
-  size: number;
-  relocations: readonly RelocationSpec[];
-  /** Whether any part of this statement is a compressed (2-byte) instruction. */
-  compressed: boolean;
-  /** Byte boundary an alignment directive requested, or 0 when none. */
-  alignment: number;
-}> &
-  (InstructionStatement | DirectiveStatement | LabelsStatement);
-
 // Re-export types needed by consumers of this package.
-export { parseOperator } from '#parse/operators';
-export { isRegisterText, resolveRegister } from '#parse/registers';
-export type { RelocationSpec } from '#parse/relocation';
-export type { DirectiveStatement } from '#parse/directives';
-export type { InstructionStatement } from '#parse/instructions';
-
-// ── Placement helpers (construct Statement objects) ──────────────────────────
-
-/**
- * Combine a directive payload with the position it was assigned.
- *
- * @param directive - Directive payload.
- * @param labels - Labels attached to the statement.
- * @param source - Location of the statement.
- * @param section - Section the statement appears in.
- * @param address - Address of the statement's first byte.
- * @returns The placed directive statement.
- */
-const placeDirectiveStatement = (
-  directive: DirectiveStatement,
-  labels: readonly string[],
-  source: SourceLocation,
-  section: string,
-  address: number
-): Statement => {
-  const placement = placeDirective(directive, section, address, source.line);
-  let padding = 0;
-  if (placement.alignment > 0) {
-    padding = (placement.alignment - (address % placement.alignment)) % placement.alignment;
-    const maxSkip = 'maxSkip' in directive ? directive.maxSkip : null;
-    if (maxSkip !== null && padding > maxSkip) padding = 0;
-  }
-  return {
-    ...directive,
-    labels,
-    source,
-    section,
-    address,
-    size: padding + placement.size,
-    alignment: placement.alignment,
-    relocations: placement.relocations,
-    compressed: section === '.text' && padding > 0 && padding % 4 !== 0,
-  };
-};
-
-/**
- * Combine an instruction payload with the position it was assigned.
- *
- * @param instruction - Instruction payload.
- * @param labels - Labels attached to the statement.
- * @param source - Location of the statement.
- * @param section - Section the statement appears in.
- * @param address - Address of the statement's first byte.
- * @returns The placed instruction statement.
- */
-const placeInstructionStatement = (
-  instruction: Omit<InstructionStatement, 'modifiedOperands' | 'references' | 'signature'>,
-  labels: readonly string[],
-  source: SourceLocation,
-  section: string,
-  address: number
-): Statement => {
-  const placement = placeInstruction(
-    instruction.mnemonic,
-    instruction.operands,
-    address,
-    section,
-    source.line
-  );
-  // PC-relative pseudo-instructions reference a synthetic local label at their
-  // own address, which must exist as a symbol for the relocation to resolve.
-  const generated = placement.relocations
-    .map((relocation) => relocation.symbolName)
-    .filter((name) => name.startsWith('.Lpcrel'));
-
-  return {
-    ...instruction,
-    labels: [...labels, ...generated],
-    source,
-    section,
-    address,
-    size: placement.size,
-    signature: placement.signature,
-    alignment: 0,
-    relocations: placement.relocations,
-    compressed: placement.compressed,
-    modifiedOperands: placement.modifiedOperands,
-    references: placement.references,
-  };
-};
+export { parseOperator } from '#parse/instructions';
+export { CSR_NAMES, resolveRegister } from '#parse/registers';
+export type { RelocationSpec } from '#relocation';
+export type { DirectiveStatement, Statement } from '#parse/types';
 
 // ── The parse generator ────────────────────────────────────────────────────
 
@@ -233,9 +118,9 @@ const parse = async function* (
 
       if (token.startsWith('.')) {
         const directive = parseDirective(token, texts, source);
-        section = switchedSection(directive) ?? section;
+        section = sectionDirectiveTarget(directive) ?? section;
         assertDirectiveAllowed(directive.name, section, source);
-        const statement = placeDirectiveStatement(
+        const statement = placeDirective(
           directive,
           takeLabels(source),
           source,
@@ -255,7 +140,7 @@ const parse = async function* (
 
       assertInstructionAllowed(section, source);
       const instruction = parseInstruction(token, texts, source, allowedExtensions);
-      const statement = placeInstructionStatement(
+      const statement = placeInstruction(
         instruction,
         takeLabels(source),
         source,

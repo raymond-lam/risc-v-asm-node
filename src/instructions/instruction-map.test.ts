@@ -19,7 +19,7 @@ import { readFileSync } from 'node:fs';
 import test from 'node:test';
 
 import { INSTRUCTION_MAP } from '#instructions';
-import { resolveOperands } from '#assemble/operands';
+import { resolveOperands } from '#encode/operands';
 import * as canonical from '#instructions/canonical';
 import * as pseudo from '#instructions/pseudo';
 
@@ -198,7 +198,7 @@ test('every entry has a non-empty signatures array', () => {
 });
 
 test('every signature uses only allowed operand types', () => {
-  const allowed = new Set(['register', 'number', 'address']);
+  const allowed = new Set(['register', 'number', 'address', 'csr']);
   for (const [mnemonic, entry] of INSTRUCTION_MAP) {
     for (const sig of entry.signatures) {
       for (const op of sig.sourceSignature) {

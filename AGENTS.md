@@ -9,7 +9,7 @@
 - **Node.js >= 24.2** (declared in `package.json` `engines.node`; required for `import.meta.main`)
 - **ESM-only** (`"type": "module"` in `package.json`)
 - **TypeScript 7** (`^7.0.2`; uses `ES2022` target and `ESNext` module)
-- **Package-import `#` specifiers** — imports look like `#instructions`, `#parse`, `#assemble`, `#testing/stream` — no relative imports anywhere in source
+- **Package-import `#` specifiers** — imports look like `#instructions`, `#parse`, `#encode`, `#testing/stream` — no relative imports anywhere in source
 - **`moduleResolution: "bundler"`** in `tsconfig.json` (paths map `#*` → `./src/*` and `#testing/*` → `./testing/*`)
 - **Commander** (`^15.0.0`) is the only runtime dependency
 
@@ -37,22 +37,28 @@ Tests are **colocated** at `src/**/*.test.ts`. Shared test helpers live in `test
 src/
 ├── index.ts                 # Public barrel — exports only the named assemble function
 ├── bin.ts                   # Executable entry (#!/usr/bin/env node) and CLI implementation
-├── assemble/                # Package: layout, encoding, and ELF emission (barrel: #assemble)
-│   ├── index.ts             # assemble() — input streams, option validation, pass sequencing
+├── assemble.ts              # Orchestrator — assemble() generator (public entry point)
+├── encode/                  # Package: layout, encoding, and ELF emission (barrel: #encode)
+│   ├── index.ts             # Barrel — re-exports encode, summarizeLayout, computeElfParts, writeElfStream
+│   ├── encode.ts            # Pass 2: placed statements → section bytes
 │   ├── layout.ts            # summarizeLayout fold, defsym, section model
 │   ├── operands.ts          # Encoder-side resolveOperands and immediate/address resolution
-│   ├── encode.ts            # Pass 2: placed statements → section bytes
 │   └── elf.ts               # ELF64 header, trailer, and streaming writer
 ├── parse/                   # Package: source → semantic, placed statements (barrel: #parse)
-│   ├── index.ts             # Streaming parser, Statement model, default export parse
-│   ├── instructions.ts      # Mnemonic/extension validation, semantic operands, signature selection
+│   ├── index.ts             # Streaming parser and default export parse
+│   ├── instructions.ts      # Mnemonic/extension validation, operand + instruction
+│   │                          # statement model (RegisterOperand, NumberOperand,
+│   │                          # AddressOperand, Operand, InstructionStatement),
+│   │                          # %hi/%lo/%pcrel_hi/%pcrel_lo parsing, signature selection
 │   ├── placement.ts         # Instruction sizing, references, relocations
 │   ├── directives.ts        # Directive payload extraction and placement
 │   ├── labels.ts            # Label extraction and symbol-name patterns
-│   ├── operators.ts         # %hi/%lo/%pcrel_hi/%pcrel_lo source grammar
-│   ├── registers.ts         # Integer-register classification and number resolution
-│   └── relocation.ts        # RelocationSpec record attached to statements
+│   ├── registers.ts         # Integer-register and CSR name-to-address mappings
+│   └── types.ts             # Shared statement model (DataOperand, DirectiveStatement,
+│                            LabelsStatement, Statement union) — breaks the
+│                            index.ts ↔ directives.ts cycle
 ├── march.ts                 # -march parsing, validation, and extension helpers
+├── relocation.ts            # Neutral R_RISCV_* constants, RelocationSpec, lookup tables
 ├── utils/
 │   ├── bytes.ts             # Little-endian integer serializers (named exports)
 │   ├── fileLines.ts         # Streaming per-file line reader (default export fileLines)
@@ -60,15 +66,13 @@ src/
 │   ├── sourceLine.ts        # SourceLine/SourceLocation model and textLines
 │   └── string.ts            # Quote-aware comment, separator, operand, and string helpers
 ├── instructions/
-│   ├── index.ts             # Package barrel — registry, signatures, relocation constants
-│   ├── instruction-map.ts   # INSTRUCTION_MAP and InstructionSignature metadata
-│   ├── relocation-types.ts  # Instruction R_RISCV_* constants used by signatures
+│   ├── index.ts             # Package barrel — registry and signatures
 │   ├── formats.ts           # Encoder primitives (R/I/S/B/J/U/V/… format functions)
 │   ├── canonical.ts         # Standard RV64I/RV64M encoders
 │   └── pseudo.ts            # Pseudo-instruction expansion encoders
 ```
 
-**Package rule**: Every directory with an `index.ts` is a _package_ (`assemble/`, `parse/`, `instructions/`). Other modules in that directory are private outside the package — they may only be imported by siblings through the package namespace or by `src/**/*.test.ts` files (which are exempt from the sibling-private restriction but still must use `#` imports, never relative paths). Oxlint enforces this via `no-restricted-imports` entries generated from that same `index.ts` discovery in `oxlint.config.ts`.
+**Package rule**: Every directory with an `index.ts` is a _package_ (`encode/`, `parse/`, `instructions/`). Other modules in that directory are private outside the package — they may only be imported by siblings through the package namespace or by `src/**/*.test.ts` files (which are exempt from the sibling-private restriction but still must use `#` imports, never relative paths). Oxlint enforces this via `no-restricted-imports` entries generated from that same `index.ts` discovery in `oxlint.config.ts`.
 
 **Export style**: direct exports are inline at the declaration (`export const`, `export async function*`, `export type`). Post-declaration `export { ... }` statements are reserved for package barrel re-exports in `index.ts`.
 
@@ -86,7 +90,7 @@ src/
 
 ## 5. Streaming assembly contract
 
-The package root exposes exactly one named export, `assemble`, implemented in `assemble/index.ts`:
+The package root exposes exactly one named export, `assemble`, implemented in `src/assemble.ts`:
 
 ```ts
 async function* assemble(
@@ -97,7 +101,7 @@ async function* assemble(
 
 - This is a **direct async generator**, not a promise for a generator. Consumers use `for await (const chunk of assemble(...))` without awaiting the call itself.
 - A string is always assembly source text. A readonly string array contains file paths; an empty array is empty source and never means stdin.
-- `AssembleOptions` is private to `assemble/index.ts`. It contains `defsym`, `marchAttr`, and `march`.
+- `AssembleOptions` is private to `src/assemble.ts`. It contains `defsym`, `marchAttr`, and `march`.
 - Two source passes happen when the generator is iterated: parse plus layout, then parse plus encoding (see the per-pass sections below). The output is always an **ELF64 ET_REL** object, streamed as the sequence: ELF header, `.text` instruction chunks, trailer sections.
 - Path arrays are streamed with `createReadStream` and `readline` on each pass. Source strings are split and streamified afresh. Production source must not synchronously open or read files.
 
@@ -130,7 +134,7 @@ const summarizeLayout = async (
 ): Promise<LayoutSummary>
 ```
 
-- Implemented as a two-stage pipeline over one `Statement` type. The default `parse` export in `parse/index.ts` walks source once and emits fully placed statements: it owns section cursors, alignment padding, and duplicate-label checks. Each statement carries `labels`, `source`, `section`, `address`, `size`, `relocations`, `alignment`, and `compressed` alongside its kind-specific payload. `parse/instructions.ts` validates mnemonic extensions, classifies source operands, and provides signature selection; `parse/placement.ts` selects the signature and computes instruction size, references, relocations, and zero-substituted operands. Directive placement lives in `parse/directives.ts`. Placement needs only the statement and cursor, never a symbol value. `summarizeLayout` in `assemble/layout.ts` then folds that stream into symbols and section metadata without address arithmetic. `encode` consumes the same placed statement shape on the second source pass and emits bytes.
+- Implemented as a two-stage pipeline over one `Statement` type. The default `parse` export in `parse/index.ts` walks source once and emits fully placed statements: it owns section cursors, alignment padding, and duplicate-label checks. Each statement carries `labels`, `source`, `section`, `address`, `size`, `relocations`, `alignment`, and `compressed` alongside its kind-specific payload. `parse/instructions.ts` validates mnemonic extensions, classifies source operands, and provides signature selection; `parse/placement.ts` selects the signature and computes instruction size, references, relocations, and zero-substituted operands. Directive placement lives in `parse/directives.ts`. Placement needs only the statement and cursor, never a symbol value. `summarizeLayout` in `encode/layout.ts` then folds that stream into symbols and section metadata without address arithmetic. `encode` consumes the same placed statement shape on the second source pass and emits bytes.
 - Consumes the source stream once to resolve labels to byte addresses, compute per-section sizes, detect compressed (`c.*`) instructions, collect relocation specifications per section for every symbol-referencing operand (including data-directive symbol operands), and collect every operand text that is not a register name or integer literal (as a `SymbolReference`).
 - Handles section-switching directives (`.text`, `.data`, `.rodata`, `.bss`, `.section`), data directives (`.word`, `.dword`, `.byte`, `.half`, `.short`, `.string`, `.asciz`, `.zero`, `.space`, `.align`, `.balign`, `.p2align`), and global-visibility directives (`.globl`, `.global`).
 - Alignment semantics: `.align <e>` / `.p2align <e>` align to `2^<e>`-byte boundary (power-of-two exponent); `.balign <n>` aligns to `<n>`-byte boundary. `.align 0` is a no-op. Text padding uses 4-byte NOP (`0x00000013`) and/or 2-byte c.nop (`0x0001`); data padding uses zeros. BSS permits only `.zero`/`.space` and alignment directives.
@@ -149,7 +153,7 @@ async function* encode(
 ): AsyncGenerator<Uint8Array, void>
 ```
 
-- Consumes placed `Statement` objects from a fresh `parse` stream. Addresses, sizes, selected signatures, zero-substituted operands, and relocations all come from parsing and placement; `resolveOperands` in `assemble/operands.ts` only resolves encoder arguments.
+- Consumes placed `Statement` objects from a fresh `parse` stream. Addresses, sizes, selected signatures, zero-substituted operands, and relocations all come from parsing and placement; `resolveOperands` in `encode/operands.ts` only resolves encoder arguments.
 - Encodes each instruction and yields the bytes as a separate `Uint8Array` chunk (one per instruction line). Data directives in `.data` and `.rodata` are buffered until all text instruction chunks are yielded, then emitted in section order (`.data` bytes first, then `.rodata` bytes); their bytes are materialized here from the directive's `text`, not during pass 1. `.bss` sections contribute no bytes.
 - Every operand that is a symbol reference (not a register or integer literal) reaches the encoder as a `0` placeholder; the corresponding `RelocationSpec` (recorded by `layout`) is emitted in the appropriate `.rela.*` section (`.rela.text`, `.rela.data`, `.rela.rodata`). The caller is responsible for resolving relocations.
 - This is the **streaming** pass for `.text` instructions (yielded immediately) and buffered for `.data`/`.rodata` (yielded after all instructions).
@@ -255,10 +259,11 @@ and an instruction's encoded size). `length` is reserved for element counts — 
 
 ```ts
 type InstructionSignature = {
-  readonly sourceSignature: readonly ('register' | 'number' | 'address')[];
+  readonly sourceSignature: readonly ('register' | 'number' | 'address' | 'csr')[];
   readonly encoderSignature: readonly (
     | { readonly type: 'constant'; readonly value: number }
     | { readonly type: 'register'; readonly sourceOperand: number }
+    | { readonly type: 'csr'; readonly sourceOperand: number }
     | { readonly type: 'number'; readonly sourceOperand: number }
     | {
         readonly type: 'numberPart';
@@ -284,22 +289,24 @@ type InstructionSignature = {
 };
 ```
 
-`sourceSignature` describes what the source operand _means_; `encoderSignature` maps each encoder positional argument to a source operand (or constant). The `addressPart` field distributes address/branch/jump offset bits to the scattered immediate fields in the encoder.
+`sourceSignature` describes what the source operand _means_; `encoderSignature` maps each encoder positional argument to a source operand (or constant). The `addressPart` field distributes address/branch/jump offset bits to the scattered immediate fields in the encoder. The `'csr'` operand kind resolves a CSR name through `CSR_NAMES` or a numeric address for the encoder.
 
-`numberPart` declares one field of an immediate that a compressed instruction splits across several encoder arguments; `bits` is that field's `[low, high]` position in the immediate. `signed` is required and states whether the immediate those fields spell together is a signed or unsigned value (c.li's imm[5:0] is signed, c.slli's shamt is unsigned), because `assemble/operands.ts` checks the range of the assembled immediate from the union of the fields sharing one source operand. Every field in one union must declare the same `signed`; a mixed union is a metadata error. `nonzero` is optional and marks the zero immediate as a reserved encoding (c.lui and c.addi4spn); an absent `nonzero` means zero is allowed, and a union is nonzero when any of its fields sets it.
+CSR names are accepted only in the CSR operand of `csrr*` instructions; elsewhere the same text remains an ordinary symbol or spelling. Numeric CSR addresses from 0 through 4095 are always accepted. The name table is curated and non-exhaustive, and no privilege or accessibility checking is performed. The source operand order of `csrrw`/`csrrs`/`csrrc` is `(rd, csr, rs1)`, matching the ISA and pseudo-instruction comments.
+
+`numberPart` declares one field of an immediate that a compressed instruction splits across several encoder arguments; `bits` is that field's `[low, high]` position in the immediate. `signed` is required and states whether the immediate those fields spell together is a signed or unsigned value (c.li's imm[5:0] is signed, c.slli's shamt is unsigned), because `encode/operands.ts` checks the range of the assembled immediate from the union of the fields sharing one source operand. Every field in one union must declare the same `signed`; a mixed union is a metadata error. `nonzero` is optional and marks the zero immediate as a reserved encoding (c.lui and c.addi4spn); an absent `nonzero` means zero is allowed, and a union is nonzero when any of its fields sets it.
 
 ### Critical rule: stay table-driven
 
 - **No mnemonic-specific encode helpers** — the assembler uses only `INSTRUCTION_MAP.get(mnemonic)!` and `resolveOperands()`; it never inspects which mnemonic it is assembling.
 - **No second mnemonic registry** — `INSTRUCTION_MAP` is the one and only.
-- **No switches, Sets of mnemonics, or handler closures** — operand resolution in `assemble/operands.ts` is purely generic, driven by the encoder signature.
+- **No switches, Sets of mnemonics, or handler closures** — operand resolution in `encode/operands.ts` is purely generic, driven by the encoder signature.
 - **No removing instructions** — never delete a mnemonic, encoder, or registry entry unless explicitly requested.
 
 ### `-march` enforcement
 
 `-march=VALUE` parsing and validation live in `src/march.ts`:
 `parseMarch` expands the ISA string (including gas implications like
-g→i,m,a,f,d,zicsr,zifencei and d→f), and `validateMarch` rejects unsupported
+g→i,m,a,f,d,zicsr,zifencei and d→f), and `assertValidMarch` rejects unsupported
 extension names. When a non-undefined march is passed to `assemble()`,
 `parseInstruction` in `parse/instructions.ts` checks every instruction's
 `requires` field against the allowed set and throws a descriptive error
@@ -317,7 +324,7 @@ Oxlint configuration lives in `oxlint.config.ts` at the project root. It discove
 - **Lint rule waivers**: Oxlint's JS-plugin API crashes on memory-constrained Linux (including arm64) in 1.94.0, so these syntactic rules are not enforced: `sonarjs/no-duplicate-string`, `sonarjs/no-identical-functions`, and `security/detect-non-literal-regexp`. `import/no-unresolved` is unsupported by Oxlint and is covered by `tsc` instead. `FunctionExpression` and `export default function` are manual style rules in section 9; `func-style: expression` still rejects function declarations.
 - **Formatting** is handled by Prettier separately (`npm run format:check` / `npm run format`).
 
-The `resolveOperands` function in `assemble/operands.ts` walks `signature.encoderSignature` and resolves each argument through `resolveRegister`, `resolveNumber`, or `resolveAddress` — no per-mnemonic branching.
+The `resolveOperands` function in `encode/operands.ts` walks `signature.encoderSignature` and resolves each argument through `resolveRegister`, `resolveCsrName`, `resolveNumber`, or `resolveAddress` — no per-mnemonic branching.
 
 ## 7. Parsing and errors
 
@@ -383,7 +390,7 @@ Linker relaxation remains enabled by default and is unsupported, so `-mno-relax`
 
 ### CLI options vs public assembly validation
 
-Commander rejects unregistered options as unknown options. `validateCliOptions` requires `-mno-relax` and rejects explicit architecture-attribute or CSR-checking requests. Public `assemble` validates defsyms so library and CLI behavior agree.
+Commander rejects unregistered options as unknown options. `assertValidCliOptions` requires `-mno-relax` and rejects explicit architecture-attribute or CSR-checking requests. Public `assemble` validates defsyms so library and CLI behavior agree.
 
 ## 9. Coding conventions
 
@@ -487,7 +494,8 @@ Only `dist/`, `README.md`, and `LICENSE` are published. **`dist/` is generated a
 {
   "imports": {
     "#index": { "@risc-v-asm/source": "./src/index.ts" },
-    "#assemble": { "@risc-v-asm/source": "./src/assemble/index.ts" },
+    "#assemble": { "@risc-v-asm/source": "./src/assemble.ts" },
+    "#encode": { "@risc-v-asm/source": "./src/encode/index.ts" },
     "#parse": { "@risc-v-asm/source": "./src/parse/index.ts" },
     "#instructions": { "@risc-v-asm/source": "./src/instructions/index.ts" },
     "#package.json": { "@risc-v-asm/source": "./package.json", "default": "./package.json" },

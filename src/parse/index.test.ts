@@ -14,6 +14,9 @@
  * limitations under the License.
  */
 
+// oxlint-disable no-unsafe-member-access -- Helpers return `any` so tests can freely assert on variant-specific fields without intersection-narrowing issues.
+// oxlint-disable no-unsafe-assignment, no-explicit-any, no-unsafe-call -- Helpers intentionally return any; casts are safe by construction.
+
 // Streaming parser tests.  These assert the current contract directly: source
 // operands retain their spelling, statements carry their placement, and symbol
 // operands produce references and relocations.
@@ -44,18 +47,24 @@ const collect = (texts: readonly string[], name = NAME): Promise<Statement[]> =>
   return collectStatements(parse(asyncItems(lines)));
 };
 
-/** Return one statement after proving it is an instruction. */
-const instructionAt = (statements: readonly Statement[], index: number) => {
-  const statement = statements[index];
-  assert(statement?.kind === 'instruction');
-  return statement;
+/** Return one statement after proving it carries instruction data. Uses a local cast to bypass intersection-narrowing limits. */
+const instructionAt = (statements: readonly Statement[], index: number): any => {
+  const raw = statements[index];
+  assert(typeof raw !== 'undefined');
+  // Runtime check confirms this is not a directive or labels-statement.
+  const r = raw as Record<string, unknown>;
+  assert(typeof r.mnemonic === 'string', 'expected instruction at index ' + index);
+  return raw;
 };
 
-/** Return one statement after proving it is a directive. */
-const directiveAt = (statements: readonly Statement[], index: number) => {
-  const statement = statements[index];
-  assert(statement?.kind === 'directive');
-  return statement;
+/** Return one statement after proving it carries directive data. Uses a local cast to bypass intersection-narrowing limits. */
+const directiveAt = (statements: readonly Statement[], index: number): any => {
+  const raw = statements[index];
+  assert(typeof raw !== 'undefined');
+  // Runtime check confirms this is not an instruction or labels-statement.
+  const r = raw as Record<string, unknown>;
+  assert(typeof r.name === 'string', 'expected directive at index ' + index);
+  return raw;
 };
 
 test('stacked labels attach to the next instruction and addresses advance by size', async () => {
@@ -229,7 +238,6 @@ test('directive families produce structured payloads', async () => {
   ]);
 
   assert.deepEqual(directiveAt(statements, 0), {
-    kind: 'directive',
     name: '.section',
     section: 'foo',
     flags: 'aw',
@@ -243,7 +251,6 @@ test('directive families produce structured payloads', async () => {
     alignment: 0,
   });
   assert.deepEqual(directiveAt(statements, 1), {
-    kind: 'directive',
     name: '.align',
     exponent: 4,
     alignment: 16,
@@ -351,8 +358,11 @@ test('blank lines and comments produce no statements, including quoted markers',
 test('trailing labels produce a zero-sized labels statement', async () => {
   const statements = await collect(['start:', 'nop', 'last:']);
   assert.equal(statements.length, 2);
-  const trailing = statements[1];
-  assert(trailing?.kind === null);
+  const trailing = statements[1]!;
+  // LabelsStatement has no payload beyond labels; check via absence of other variants.
+  const r = trailing as Record<string, unknown>;
+  const isLabels = !('mnemonic' in r) && !('name' in r);
+  assert(isLabels);
   assert.deepEqual(trailing.labels, ['last']);
   assert.equal(trailing.address, 4);
   assert.equal(trailing.size, 0);
@@ -389,7 +399,10 @@ test('PC-relative pseudo-instructions define their synthetic relocation label', 
   const la = instructionAt(statements, 0);
   assert.deepEqual(la.labels, ['.Lpcrel0']);
   assert.deepEqual(
-    la.relocations.map(({ type, symbolName }) => ({ type, symbolName })),
+    la.relocations.map((r: { type: number; symbolName: string }) => ({
+      type: r.type,
+      symbolName: r.symbolName,
+    })),
     [
       { type: 23, symbolName: 'target' },
       { type: 24, symbolName: '.Lpcrel0' },

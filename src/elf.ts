@@ -18,8 +18,8 @@
 /* oxlint-disable complexity -- computeSectionLayout and computeElfParts are inherently complex state machines for ELF layout */
 
 import type { RelocationSpec } from '#parse';
-import type { LayoutSummary, SectionInfo, SymbolInfo } from '#assemble/layout';
-import { SECTION_ORDER, TEXT_SECTION, sectionDefaultAlignment } from '#assemble/layout';
+import type { LayoutSummary, SectionInfo, SymbolInfo } from '#layout';
+import { SECTION_ORDER, TEXT_SECTION, sectionDefaultAlignment } from '#layout';
 import { bytes16, bytes32, bytes64 } from '#utils/bytes';
 
 // ---------------------------------------------------------------------------

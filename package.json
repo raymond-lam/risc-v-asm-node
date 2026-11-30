@@ -15,7 +15,10 @@
       "default": "./dist/index.js"
     },
     "#assemble": {
-      "@risc-v-asm/source": "./src/assemble/index.ts"
+      "@risc-v-asm/source": "./src/assemble.ts"
+    },
+    "#encode": {
+      "@risc-v-asm/source": "./src/encode/index.ts"
     },
     "#instructions": {
       "@risc-v-asm/source": "./src/instructions/index.ts"

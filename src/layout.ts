@@ -138,10 +138,7 @@ export const summarizeLayout = async (
       });
     }
 
-    if (
-      statement.kind === 'directive' &&
-      (statement.name === '.globl' || statement.name === '.global')
-    ) {
+    if ('symbols' in statement) {
       for (const name of statement.symbols) globals.add(name);
       continue;
     }
@@ -150,14 +147,14 @@ export const summarizeLayout = async (
     accumulator.relocations.push(...statement.relocations);
     if (statement.compressed) hasCompressed = true;
 
-    if (statement.kind === 'instruction') {
+    if ('mnemonic' in statement) {
       // A mention is not a definition: undefined symbols are global.  Relocated
       // operands carry their symbol on the relocation, not the operand text.
       for (const symbol of statement.references) noteReference(symbol);
       for (const relocation of statement.relocations) noteReference(relocation.symbolName);
       continue;
     }
-    if (statement.kind !== 'directive') continue;
+    if (!('name' in statement)) continue;
 
     for (const relocation of statement.relocations) noteReference(relocation.symbolName);
     if (statement.alignment > accumulator.alignment) accumulator.alignment = statement.alignment;

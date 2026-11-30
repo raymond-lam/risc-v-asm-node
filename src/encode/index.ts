@@ -22,10 +22,15 @@
 // statement at a time; `.data` and `.rodata` are buffered until the end.
 
 import { INSTRUCTION_MAP } from '#instructions';
-import { resolveOperands } from '#assemble/operands';
+import { resolveOperands } from '#encode/operands';
 import { writeInteger } from '#utils/bytes';
 import type { DirectiveStatement, Statement } from '#parse';
 import type { SourceLocation } from '#utils/sourceLine';
+
+// Local type matching DataOperand to avoid importing from sibling package.
+type DataOperand =
+  | Readonly<{ kind: 'number'; value: bigint }>
+  | Readonly<{ kind: 'symbol'; name: string; offset: bigint }>;
 
 const EMPTY_BYTES = new Uint8Array(0);
 /** 4-byte `nop` and 2-byte `c.nop`, used to pad `.text`. */
@@ -42,24 +47,30 @@ const CNOP2 = Uint8Array.from([0x01, 0x00]);
  * @returns The bytes this directive contributes to its section.
  */
 const contentBytes = (directive: DirectiveStatement): Uint8Array => {
-  if (directive.name === '.zero' || directive.name === '.space') {
-    return new Uint8Array(directive.size);
-  }
-  if (directive.name === '.string' || directive.name === '.asciz') {
+  // Order matters: `size` is a common field on all placed statements.
+  if ('strings' in directive) {
     const encoder = new TextEncoder();
     const bytes: number[] = [];
     for (const text of directive.strings) bytes.push(...encoder.encode(text), 0);
     return Uint8Array.from(bytes);
   }
+  if ('size' in directive && !('elementSize' in directive)) {
+    return new Uint8Array(directive.size);
+  }
   if (!('elementSize' in directive)) return EMPTY_BYTES;
 
-  const bytes = new Uint8Array(directive.operands.length * directive.elementSize);
+  const data = directive as DirectiveStatement & {
+    elementSize: number;
+    operands: readonly unknown[];
+  };
+  const bytes = new Uint8Array(data.operands.length * data.elementSize);
   let offset = 0;
-  for (const operand of directive.operands) {
+  for (const raw of data.operands) {
+    const operand = raw as DataOperand;
     if (operand.kind === 'number') {
-      writeInteger(bytes, offset, operand.value, directive.elementSize);
+      writeInteger(bytes, offset, operand.value, data.elementSize);
     }
-    offset += directive.elementSize;
+    offset += data.elementSize;
   }
   return bytes;
 };
@@ -115,7 +126,7 @@ export async function* encode(
   ]);
 
   for await (const statement of statements) {
-    if (statement.kind === 'instruction') {
+    if ('mnemonic' in statement) {
       const entry = INSTRUCTION_MAP.get(statement.mnemonic)!;
       const args = resolveOperands(statement.modifiedOperands, statement.signature, {
         address: statement.address,
@@ -133,7 +144,7 @@ export async function* encode(
       continue;
     }
 
-    if (statement.kind !== 'directive') continue;
+    if (!('name' in statement)) continue;
 
     const bytes = directiveBytes(statement);
     if (statement.section === '.text') {

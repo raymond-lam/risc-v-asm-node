@@ -21,7 +21,7 @@
  */
 
 import { Readable } from 'node:stream';
-import { encode } from '#assemble/encode';
+import { encode } from '#encode';
 import type { Statement } from '#parse';
 import type { RelocationSpec } from '#parse';
 import { sourceStatements } from '#testing/stream';
