@@ -35,7 +35,7 @@ import type { InstructionStatement } from '#parse/instructions';
 import type { Statement } from '#parse/types';
 import { isRegisterText } from '#parse/registers';
 import { parseIntegerLiteral } from '#utils/integer';
-import type { SourceLocation } from '#utils/sourceLine';
+import type { SourceLocation } from '#source';
 
 type InstructionEntry = NonNullable<ReturnType<typeof INSTRUCTION_MAP.get>>;
 

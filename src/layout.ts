@@ -27,7 +27,6 @@
 import { parseIntegerLiteral } from '#utils/integer';
 import type { RelocationSpec } from '#parse';
 import type { Statement } from '#parse';
-import { safeInteger } from '#utils/integer';
 
 /** The one section that always exists and holds executable code. */
 export const TEXT_SECTION = '.text';
@@ -63,7 +62,50 @@ export type SectionInfo = Readonly<{
   alignment: number;
   /** Relocations targeting this section; empty when the section has none. */
   relocations: readonly RelocationSpec[];
+  /** Source-level `.section` flag letters (e.g. `"aw"`), or null when unspecified. */
+  flags: string | null;
+  /** Source-level `.section` type name (`progbits`/`nobits`), or null when unspecified. */
+  sectionType: string | null;
 }>;
+
+/**
+ * One emitted chunk of section content, tagged with the section it belongs to.
+ * The encoder produces these so the ELF writer can route bytes by section
+ * without relying on the stream's ordering or length.
+ */
+export type SectionChunk = Readonly<{ section: string; bytes: Uint8Array }>;
+
+/**
+ * Whether a section occupies no file space (SHT_NOBITS).
+ *
+ * @param name - Section name.
+ * @param sectionType - Source-level `.section` type, or null.
+ * @returns True when the section is `.bss` or explicitly declared `nobits`.
+ */
+export const sectionIsNoBits = (name: string, sectionType: string | null): boolean =>
+  name === '.bss' || sectionType === 'nobits';
+
+/**
+ * Default source-level flags for a section that never declared any.
+ *
+ * @param name - Section name.
+ * @returns The implied gas flag letters (`ax`, `aw`, or `a`).
+ */
+export const sectionDefaultFlags = (name: string): string => {
+  if (name === TEXT_SECTION) return 'ax';
+  if (name === '.data' || name === '.bss') return 'aw';
+  return 'a';
+};
+
+/**
+ * Whether a section holds executable code (used to choose instruction padding).
+ *
+ * @param name - Section name.
+ * @param flags - Declared `.section` flag letters, or null for defaults.
+ * @returns True when the effective flags include `x`.
+ */
+export const sectionIsExecutable = (name: string, flags: string | null): boolean =>
+  (flags ?? sectionDefaultFlags(name)).includes('x');
 
 /**
  * The result of the layout pass.  `symbols` holds labels defined by the source
@@ -105,11 +147,25 @@ export const summarizeLayout = async (
   // `.text` exists up front: it is emitted even when the source never names it.
   const sectionAccumulators = new Map<
     string,
-    { size: number; alignment: number; relocations: RelocationSpec[]; present: boolean }
+    {
+      size: number;
+      alignment: number;
+      relocations: RelocationSpec[];
+      present: boolean;
+      flags: string | null;
+      sectionType: string | null;
+    }
   >([
     [
       TEXT_SECTION,
-      { size: 0, alignment: sectionDefaultAlignment(TEXT_SECTION), relocations: [], present: true },
+      {
+        size: 0,
+        alignment: sectionDefaultAlignment(TEXT_SECTION),
+        relocations: [],
+        present: true,
+        flags: null,
+        sectionType: null,
+      },
     ],
   ]);
 
@@ -124,10 +180,36 @@ export const summarizeLayout = async (
         alignment: sectionDefaultAlignment(statement.section),
         relocations: [],
         present: false,
+        flags: null,
+        sectionType: null,
       };
       sectionAccumulators.set(statement.section, accumulator);
     }
     accumulator.present = true;
+
+    // A `.section` directive carries the target section's flag letters and type.
+    // Re-declaration: an absent attribute leaves the recorded one unchanged, and
+    // two conflicting non-null values are an error.
+    if ('sectionType' in statement) {
+      if (statement.flags !== null) {
+        if (accumulator.flags !== null && accumulator.flags !== statement.flags) {
+          throw new Error(
+            `${statement.source.name}:${statement.source.line}: conflicting flags for section ` +
+              `"${statement.section}": "${accumulator.flags}" vs "${statement.flags}"`
+          );
+        }
+        accumulator.flags = statement.flags;
+      }
+      if (statement.sectionType !== null) {
+        if (accumulator.sectionType !== null && accumulator.sectionType !== statement.sectionType) {
+          throw new Error(
+            `${statement.source.name}:${statement.source.line}: conflicting type for section ` +
+              `"${statement.section}": "${accumulator.sectionType}" vs "${statement.sectionType}"`
+          );
+        }
+        accumulator.sectionType = statement.sectionType;
+      }
+    }
 
     // Labels bind to the address of the statement they are attached to.
     for (const label of statement.labels) {
@@ -178,6 +260,8 @@ export const summarizeLayout = async (
       size: accumulator.size,
       alignment,
       relocations: accumulator.relocations,
+      flags: accumulator.flags,
+      sectionType: accumulator.sectionType,
     });
   }
 
@@ -213,8 +297,9 @@ const parseDefinition = (definition: string): [string, SymbolInfo] => {
   if (value === null) {
     throw new Error(`--defsym value for "${parsed[1]}" must be an integer`);
   }
-  return [
-    parsed[1]!,
-    { address: safeInteger(value, `Value of ${parsed[1]}`), section: null, global: true },
-  ];
+  const address = Number(value);
+  if (!Number.isSafeInteger(address) || BigInt(address) !== value || address < 0) {
+    throw new Error(`Value of ${parsed[1]} must be a nonnegative safe integer, got ${value}`);
+  }
+  return [parsed[1]!, { address, section: null, global: true }];
 };

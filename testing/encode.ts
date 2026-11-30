@@ -52,7 +52,9 @@ export const collectEncode = async (
   for await (const statement of sourceStatements(texts, baseAddress)) statements.push(statement);
 
   const chunks: Uint8Array[] = [];
-  for await (const chunk of encode(Readable.from(statements), symbols)) chunks.push(chunk);
+  for await (const chunk of encode(Readable.from(statements), symbols)) {
+    if (chunk.section === '.text') chunks.push(chunk.bytes);
+  }
 
   const textBytes = new Uint8Array(chunks.reduce((total, chunk) => total + chunk.length, 0));
   let offset = 0;

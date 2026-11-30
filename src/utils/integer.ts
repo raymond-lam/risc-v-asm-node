@@ -34,19 +34,3 @@ export const parseIntegerLiteral = (text: string): bigint | null => {
     return null;
   }
 };
-
-/**
- * Convert a BigInt to a nonnegative safe integer.
- *
- * @param value - BigInt value to convert.
- * @param description - Human-readable option name used in error messages.
- * @returns The value as a JavaScript safe integer.
- * @throws Error if the value is negative or outside the safe-integer range.
- */
-export const safeInteger = (value: bigint, description: string): number => {
-  const converted = Number(value);
-  if (!Number.isSafeInteger(converted) || BigInt(converted) !== value || converted < 0) {
-    throw new Error(`${description} must be a nonnegative safe integer, got ${value}`);
-  }
-  return converted;
-};

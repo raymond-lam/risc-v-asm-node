@@ -23,11 +23,11 @@ export const R_RISCV_32 = 1;
 /** Absolute 64-bit relocation for data directives. */
 export const R_RISCV_64 = 2;
 
-/** Conditional branch to a symbol. */
-export const R_RISCV_BRANCH = 16;
+/** Conditional branch to a symbol (used only by `ADDRESS_PART_RELOCATION`). */
+const R_RISCV_BRANCH = 16;
 
-/** Unconditional jump to a symbol. */
-export const R_RISCV_JAL = 17;
+/** Unconditional jump to a symbol (used only by `ADDRESS_PART_RELOCATION`). */
+const R_RISCV_JAL = 17;
 
 /** High PC-relative 20 bits in a U-type instruction. */
 export const R_RISCV_PCREL_HI20 = 23;

@@ -24,7 +24,7 @@ import { parseIntegerLiteral } from '#utils/integer';
 import { R_RISCV_32, R_RISCV_64 } from '#relocation';
 import type { RelocationSpec } from '#relocation';
 import { SYMBOL_OFFSET_PATTERN, SYMBOL_PATTERN } from '#parse/labels';
-import type { SourceLocation } from '#utils/sourceLine';
+import type { SourceLocation } from '#source';
 import { decodeString, unquote } from '#utils/string';
 import type { DataOperand, DirectiveStatement, Statement } from '#parse/types';
 

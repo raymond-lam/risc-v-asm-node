@@ -1143,3 +1143,89 @@ test('.bss offset is padded when rodata ends at a non-aligned offset', async () 
   // Sanity: no .rela.* sections (no relocations in this source).
   assert.strictEqual(elf.relocationSections.size, 0);
 });
+
+// ---------------------------------------------------------------------------
+// Arbitrary (.section) sections
+// ---------------------------------------------------------------------------
+
+test('custom PROGBITS section emits its content bytes with correct type and flags', async () => {
+  const elf = await collectElf(
+    '.section .mydata, "aw", @progbits\nval: .word 0x11223344\n.text\nnop\n'
+  );
+  const idx = elf.sectionNames.indexOf('.mydata');
+  assert.ok(idx >= 0, '.mydata section present');
+  assert.strictEqual(elf.sectionTypes[idx], 1, 'SHT_PROGBITS');
+  assert.strictEqual(elf.sectionFlags[idx], 0x3, 'SHF_ALLOC | SHF_WRITE');
+  assert.deepEqual(
+    sectionBytes(elf, '.mydata'),
+    Uint8Array.from([0x44, 0x33, 0x22, 0x11]),
+    'little-endian .word payload'
+  );
+});
+
+test('custom NOBITS section does not advance the file offset', async () => {
+  const elf = await collectElf(
+    '.section .mybss, "aw", @nobits\nbuf: .zero 32\n.data\nd: .word 5\n'
+  );
+  const bssIdx = elf.sectionNames.indexOf('.mybss');
+  const symIdx = elf.sectionNames.indexOf('.symtab');
+  assert.ok(bssIdx >= 0, '.mybss section present');
+  assert.strictEqual(elf.sectionTypes[bssIdx], 8, 'SHT_NOBITS');
+  assert.strictEqual(elf.sectionSizes[bssIdx], 32, '.mybss reserves 32 bytes');
+  // NOBITS occupies no file space: the next section shares its offset.
+  assert.strictEqual(
+    elf.sectionOffsets[symIdx],
+    elf.sectionOffsets[bssIdx],
+    'symtab offset is not advanced past the NOBITS section'
+  );
+});
+
+test('a relocation in a custom section emits .rela.<name> linked to that section', async () => {
+  const elf = await collectElf('.section .mydata, "aw", @progbits\nptr: .dword extern_sym\n');
+  const relaIdx = elf.sectionNames.indexOf('.rela.mydata');
+  const dataIdx = elf.sectionNames.indexOf('.mydata');
+  const symIdx = elf.sectionNames.indexOf('.symtab');
+  assert.ok(relaIdx >= 0, '.rela.mydata present');
+  assert.strictEqual(elf.sectionTypes[relaIdx], 4, 'SHT_RELA');
+  assert.strictEqual(elf.sectionLinks[relaIdx], symIdx, 'sh_link points at .symtab');
+  assert.strictEqual(elf.sectionInfos[relaIdx], dataIdx, 'sh_info points at .mydata');
+  const relocs = elf.relocationSections.get('.rela.mydata') ?? [];
+  assert.strictEqual(relocs.length, 1);
+  assert.strictEqual(relocs[0]!.type, 2, 'R_RISCV_64');
+});
+
+test('an instruction placed in .data is routed to the .data section bytes', async () => {
+  const elf = await collectElf('.data\naddi x1, x0, 42\n');
+  // addi x1, x0, 42 == 0x02a00093.
+  assert.deepEqual(
+    sectionBytes(elf, '.data'),
+    Uint8Array.from([0x93, 0x00, 0xa0, 0x02]),
+    'instruction bytes land in .data, not .text'
+  );
+  assert.strictEqual(elf.textBytes.length, 0, '.text stays empty');
+});
+
+test('interleaved .text/.data/.text keeps all text bytes contiguous', async () => {
+  const elf = await collectElf('a: nop\n.data\nw: .word 7\n.text\nb: nop\n');
+  const nop = Uint8Array.from([0x13, 0, 0, 0]);
+  assert.deepEqual(elf.textBytes, Uint8Array.from([...nop, ...nop]), 'both nops in .text');
+  assert.deepEqual(sectionBytes(elf, '.data'), Uint8Array.from([7, 0, 0, 0]));
+});
+
+test('an executable custom section pads alignment with instructions, not zeros', async () => {
+  // `.code` is declared executable with the `x` flag; `.align 3` (8-byte) after
+  // a 4-byte nop must insert 4-byte nops (0x00000013) rather than zero bytes.
+  const elf = await collectElf('.section .code, "ax", @progbits\nnop\n.align 3\naddi x1, x0, 1\n');
+  const bytes = sectionBytes(elf, '.code');
+  // nop (4 bytes) + 4 bytes of align padding + addi (4 bytes).
+  assert.strictEqual(bytes.length, 12, '.code size 12');
+  assert.deepEqual(bytes.slice(4, 8), Uint8Array.from([0x13, 0, 0, 0]), 'instruction padding');
+  assert.deepEqual(bytes.slice(8, 12), Uint8Array.from([0x93, 0, 0x10, 0]), 'addi after padding');
+});
+
+test('a non-executable custom section pads alignment with zero bytes', async () => {
+  const elf = await collectElf('.section .data2, "aw", @progbits\n.byte 1\n.align 2\n.word 7\n');
+  const bytes = sectionBytes(elf, '.data2');
+  assert.deepEqual(bytes.slice(1, 4), Uint8Array.from([0, 0, 0]), 'zero padding');
+  assert.deepEqual(bytes.slice(4, 8), Uint8Array.from([7, 0, 0, 0]), 'word after padding');
+});

@@ -96,7 +96,7 @@ test('encode yields one chunk per instruction', async () => {
   const symbols = new Map<string, number>();
   const chunks: Uint8Array[] = [];
   for await (const chunk of encode(sourceStatements(['addi x1, x0, 1', 'nop']), symbols)) {
-    chunks.push(chunk);
+    chunks.push(chunk.bytes);
   }
   assert.strictEqual(chunks.length, 2);
   assert.strictEqual(chunks[0]!.length, 4);
@@ -140,8 +140,8 @@ test('encoded bytes length matches instructionSize for every mnemonic in encode'
   }
 });
 
-test('encode streams all text before buffered data/rodata and emits no bss bytes', async () => {
-  const chunks: Uint8Array[] = [];
+test('encode tags chunks by section and omits NOBITS section bytes', async () => {
+  const chunks: { section: string; bytes: Uint8Array }[] = [];
   const lines = sourceStatements([
     'first: nop',
     '.data',
@@ -153,17 +153,26 @@ test('encode streams all text before buffered data/rodata and emits no bss bytes
     '.text',
     'second: nop',
   ]);
-  for await (const chunk of encode(lines, new Map<string, number>())) chunks.push(chunk);
+  for await (const chunk of encode(lines, new Map<string, number>(), new Set(['.bss']))) {
+    chunks.push({ section: chunk.section, bytes: chunk.bytes });
+  }
 
   const nop = Uint8Array.from([0x13, 0, 0, 0]);
-  assert.deepEqual(chunks, [nop, nop, Uint8Array.from([7, 0, 0, 0]), Uint8Array.from([2])]);
+  assert.deepEqual(
+    chunks.map((chunk) => chunk.section),
+    ['.text', '.data', '.rodata', '.text']
+  );
+  assert.deepEqual(
+    chunks.map((chunk) => chunk.bytes),
+    [nop, Uint8Array.from([7, 0, 0, 0]), Uint8Array.from([2]), nop]
+  );
 });
 
 test('encode emits directive bytes from the raw directive text', async () => {
   // A comma inside a string literal must survive pass 2 unchanged.
   const chunks: Uint8Array[] = [];
   const lines = sourceStatements(['.data', '.string "a,b"']);
-  for await (const chunk of encode(lines, new Map<string, number>())) chunks.push(chunk);
+  for await (const chunk of encode(lines, new Map<string, number>())) chunks.push(chunk.bytes);
   assert.deepEqual(chunks, [Uint8Array.from([0x61, 0x2c, 0x62, 0x00])]);
 });
 

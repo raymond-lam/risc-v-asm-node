@@ -20,7 +20,7 @@
 // as a symbol and how to peel leading `name:` labels off a source fragment; it
 // does not assign addresses or sections.
 
-import type { SourceLocation } from '#utils/sourceLine';
+import type { SourceLocation } from '#source';
 
 // Capture one leading label name and consume its colon and surrounding whitespace.
 // Names are either numeric local labels (digits only) or identifiers beginning

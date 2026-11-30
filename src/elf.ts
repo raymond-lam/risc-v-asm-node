@@ -18,8 +18,14 @@
 /* oxlint-disable complexity -- computeSectionLayout and computeElfParts are inherently complex state machines for ELF layout */
 
 import type { RelocationSpec } from '#parse';
-import type { LayoutSummary, SectionInfo, SymbolInfo } from '#layout';
-import { SECTION_ORDER, TEXT_SECTION, sectionDefaultAlignment } from '#layout';
+import type { LayoutSummary, SectionChunk, SectionInfo, SymbolInfo } from '#layout';
+import {
+  SECTION_ORDER,
+  TEXT_SECTION,
+  sectionDefaultAlignment,
+  sectionDefaultFlags,
+  sectionIsNoBits,
+} from '#layout';
 import { bytes16, bytes32, bytes64 } from '#utils/bytes';
 
 // ---------------------------------------------------------------------------
@@ -373,15 +379,6 @@ const buildRelaBuffer = (
 // Section layout
 // ---------------------------------------------------------------------------
 
-/** Fixed content sections (always present in the section header table). */
-/** Rela sections and their target sections. */
-const RELA_SECTION_DEFS = [
-  { rela: '.rela.text', target: '.text' },
-  { rela: '.rela.data', target: '.data' },
-  { rela: '.rela.rodata', target: '.rodata' },
-] as const;
-
-/** Metadata sections (always present). */
 /** Default state for content sections that may be absent from sectionStates. */
 const defaultSectionInfo = (name: string, hasCompressed: boolean): SectionInfo => {
   const fallback = sectionDefaultAlignment(name);
@@ -390,7 +387,47 @@ const defaultSectionInfo = (name: string, hasCompressed: boolean): SectionInfo =
     size: 0,
     alignment: name === TEXT_SECTION && hasCompressed ? 2 : fallback,
     relocations: [],
+    flags: null,
+    sectionType: null,
   };
+};
+
+/**
+ * Map a section's source-level type to an ELF `sh_type`.
+ *
+ * @param name - Section name.
+ * @param sectionType - Declared type (`progbits`/`nobits`) or null.
+ * @returns `SHT_NOBITS` for non-file-bearing sections, else `SHT_PROGBITS`.
+ */
+const sectionElfType = (name: string, sectionType: string | null): number =>
+  sectionIsNoBits(name, sectionType) ? SHT_NOBITS : SHT_PROGBITS;
+
+/**
+ * Name of the relocation section that targets a given content section.
+ *
+ * @param name - Target section name.
+ * @returns `.rela` concatenated with the (dot-prefixed) section name.
+ */
+const relaSectionName = (name: string): string =>
+  name.startsWith('.') ? `.rela${name}` : `.rela.${name}`;
+
+/**
+ * Map a section's source-level flag letters to ELF `sh_flags`.
+ *
+ * @param name - Section name.
+ * @param flags - Declared flag letters or null (uses defaults).
+ * @returns The `SHF_*` bit mask.
+ */
+const sectionElfFlags = (name: string, flags: string | null): number => {
+  const letters = flags ?? sectionDefaultFlags(name);
+  let value = 0;
+  for (const letter of letters) {
+    if (letter === 'a') value |= SHF_ALLOC;
+    else if (letter === 'w') value |= SHF_WRITE;
+    else if (letter === 'x') value |= SHF_EXECINSTR;
+    // Other gas letters (M/G/T/S/o/…) do not map to ELF sh_flags here.
+  }
+  return value;
 };
 
 /**
@@ -410,6 +447,16 @@ type SectionLayoutEntry = Readonly<{
   offset: number;
 }>;
 
+/**
+ * Compute the section list, indices, and file offsets for the ELF output.
+ *
+ * Content sections (built-in and arbitrary) come first in `contentNames`
+ * order, followed by one `.rela.<name>` per relocated section, then the
+ * metadata sections. NOBITS sections occupy no file space: their offset is
+ * recorded but `fileOffset` does not advance past them.
+ *
+ * @returns Section entries, index map, ordered content names, offsets, and flags.
+ */
 const computeSectionLayout = (
   sections: ReadonlyMap<string, SectionInfo>,
   symtabSize: number,
@@ -423,6 +470,7 @@ const computeSectionLayout = (
 ): {
   entries: SectionLayoutEntry[];
   indexMap: Map<string, number>;
+  contentNames: string[];
   shoff: number;
   shstrndx: number;
   flags: number;
@@ -430,26 +478,19 @@ const computeSectionLayout = (
   const entries: SectionLayoutEntry[] = [];
   const indexMap = new Map<string, number>();
 
-  // Track which rela sections have entries.
-  const relaSizes = new Map<string, number>();
-  for (const def of RELA_SECTION_DEFS) {
-    const relocs = sections.get(def.target)?.relocations;
-    const size = relocs ? relocs.length * ELF64_RELA_ENTSIZE : 0;
-    if (size > 0) relaSizes.set(def.rela, size);
-  }
-
-  // Compute total number of sections.
-  let relaCount = 0;
-  for (const def of RELA_SECTION_DEFS) {
-    if (relaSizes.has(def.rela)) relaCount++;
-  }
   // Conventional sections are always emitted; any extra section the source
   // defined follows them.
   const contentNames = [
     ...SECTION_ORDER,
     ...[...sections.keys()].filter((name) => !SECTION_ORDER.includes(name)),
   ];
-  const symIndex = 1 + contentNames.length + relaCount;
+
+  // One `.rela.<name>` per content section that carries relocations.
+  const relaDefs = contentNames
+    .map((name) => ({ rela: relaSectionName(name), target: name }))
+    .filter((def) => (sections.get(def.target)?.relocations.length ?? 0) > 0);
+
+  const symIndex = 1 + contentNames.length + relaDefs.length;
   const strIndex = symIndex + 1;
   const shstrIndex = strIndex + 1;
   const attrIndex = emitAttributes ? shstrIndex + 1 : 0;
@@ -473,13 +514,6 @@ const computeSectionLayout = (
     const state = sections.get(name) ?? defaultSectionInfo(name, hasCompressed);
     const index = entries.length;
     indexMap.set(name, index);
-    const type = name === '.bss' ? SHT_NOBITS : SHT_PROGBITS;
-    const flags =
-      name === TEXT_SECTION
-        ? SHF_ALLOC | SHF_EXECINSTR
-        : name === '.data' || name === '.bss'
-          ? SHF_ALLOC | SHF_WRITE
-          : SHF_ALLOC;
     // Compressed .text always uses alignment 2.
     const addralign =
       name === TEXT_SECTION && hasCompressed
@@ -489,8 +523,8 @@ const computeSectionLayout = (
           : sectionDefaultAlignment(name);
     entries.push({
       name,
-      type,
-      flags,
+      type: sectionElfType(name, state.sectionType),
+      flags: sectionElfFlags(name, state.flags),
       size: state.size,
       addralign,
       entsize: 0,
@@ -501,9 +535,8 @@ const computeSectionLayout = (
   }
 
   // Rela sections (only if non-empty)
-  for (const def of RELA_SECTION_DEFS) {
-    const size = relaSizes.get(def.rela);
-    if (size === undefined || size === 0) continue;
+  for (const def of relaDefs) {
+    const relocs = sections.get(def.target)?.relocations ?? [];
     const index = entries.length;
     indexMap.set(def.rela, index);
     const targetIndex = indexMap.get(def.target) ?? 0;
@@ -511,7 +544,7 @@ const computeSectionLayout = (
       name: def.rela,
       type: SHT_RELA,
       flags: 0,
-      size,
+      size: relocs.length * ELF64_RELA_ENTSIZE,
       addralign: 4,
       entsize: ELF64_RELA_ENTSIZE,
       link: symIndex,
@@ -578,61 +611,38 @@ const computeSectionLayout = (
     });
   }
 
-  // Compute file offsets.
+  // Compute file offsets in header order.
   let fileOffset = ELF64_EHDR_SIZE;
 
-  const assignOffset = (name: string): void => {
-    const idx = indexMap.get(name);
-    if (idx === undefined) return;
+  // Content sections: NOBITS records an aligned offset but does not advance.
+  for (const name of contentNames) {
+    const idx = indexMap.get(name)!;
     const e = entries[idx]!;
-    if (e.type === SHT_NULL) return;
-    // Align file offset to the section's addralign.
     if (e.addralign > 1) {
       const misalignment = fileOffset % e.addralign;
       if (misalignment > 0) fileOffset += e.addralign - misalignment;
     }
     entries[idx] = { ...e, offset: fileOffset };
-    fileOffset += e.size;
-  };
+    if (e.type !== SHT_NOBITS) fileOffset += e.size;
+  }
 
-  // Assign file-bearing content sections first (text, data, rodata).
-  assignOffset('.text');
-  assignOffset('.data');
-  assignOffset('.rodata');
-
-  // Assign NOBITS section (bss) in its logical section-order position.
-  // NOBITS sections occupy no file space: the offset is set but fileOffset does NOT advance,
-  // so subsequent sections share the same offset if they have no alignment padding.
-  const bssIdx = indexMap.get('.bss');
-  if (bssIdx !== undefined) {
-    const e = entries[bssIdx]!;
-    // Align bss offset to its addralign for the section header.
-    let bssOffset = fileOffset;
+  // Rela and metadata sections advance normally.
+  for (let i = 1 + contentNames.length; i < entries.length; i++) {
+    const e = entries[i]!;
     if (e.addralign > 1) {
-      const misalignment = bssOffset % e.addralign;
-      if (misalignment > 0) bssOffset += e.addralign - misalignment;
+      const misalignment = fileOffset % e.addralign;
+      if (misalignment > 0) fileOffset += e.addralign - misalignment;
     }
-    entries[bssIdx] = { ...e, offset: bssOffset };
-    // NOBITS does not advance fileOffset for subsequent sections.
+    entries[i] = { ...e, offset: fileOffset };
+    fileOffset += e.size;
   }
-
-  // Rela sections
-  for (const def of RELA_SECTION_DEFS) {
-    if (relaSizes.has(def.rela)) assignOffset(def.rela);
-  }
-
-  // Metadata sections
-  assignOffset('.symtab');
-  assignOffset('.strtab');
-  assignOffset('.shstrtab');
-  if (emitAttributes) assignOffset('.riscv.attributes');
 
   const shoff = fileOffset;
 
   // e_flags
   const flags = hasCompressed ? EF_RISCV_RVC : 0;
 
-  return { entries, indexMap, shoff, shstrndx: shstrIndex, flags };
+  return { entries, indexMap, contentNames, shoff, shstrndx: shstrIndex, flags };
 };
 
 /**
@@ -674,20 +684,24 @@ const buildSectionHeaders = (
  * into a complete file by yielding the header, text chunks, and trailer
  * portions in sequence.
  */
+/** One content section, in file order, with the metadata the writer needs. */
+type ContentSection = Readonly<{
+  name: string;
+  offset: number;
+  size: number;
+  noBits: boolean;
+}>;
+
+/** One trailer (non-content) section, in file order, with its bytes. */
+type TrailerSection = Readonly<{ name: string; offset: number; data: Uint8Array }>;
+
 type ElfParts = Readonly<{
   readonly ehdr: Uint8Array;
-  readonly relaTextData: Uint8Array;
-  readonly relaDataData: Uint8Array;
-  readonly relaRodataData: Uint8Array;
-  readonly symtabData: Uint8Array;
-  readonly strData: Uint8Array;
-  readonly shstrData: Uint8Array;
-  readonly attrData: Uint8Array;
+  /** Content sections in file order (includes `.text`, which the writer streams). */
+  readonly contentSections: readonly ContentSection[];
+  /** Rela/symtab/strtab/shstrtab/attributes sections in file order. */
+  readonly trailerSections: readonly TrailerSection[];
   readonly shdrTable: Uint8Array;
-  /** Section index map: section name → section header index. */
-  readonly sectionIndexMap: ReadonlyMap<string, number>;
-  /** File offsets for each section. */
-  readonly sectionOffsets: ReadonlyMap<string, number>;
 }>;
 
 /**
@@ -713,31 +727,30 @@ export const computeElfParts = (summary: LayoutSummary, marchAttr?: boolean): El
     ? buildRiscvAttributes(RISCV_STACK_ALIGN, archString)
     : new Uint8Array(0);
 
+  // Content sections in header order: conventional sections always, then any
+  // extra section the source declared.
+  const contentNames = [
+    ...SECTION_ORDER,
+    ...[...sections.keys()].filter((name) => !SECTION_ORDER.includes(name)),
+  ];
+
   // Collect all section names for .shstrtab.
   // (buildStrTable implicitly adds the leading null byte for the empty name.)
-  const allNames = new Set<string>();
-  allNames.add('.text');
-  allNames.add('.data');
-  allNames.add('.rodata');
-  allNames.add('.bss');
-  // Rela sections if they have entries.
-  for (const def of RELA_SECTION_DEFS) {
-    const relocs = sections.get(def.target)?.relocations;
-    if (relocs && relocs.length > 0) allNames.add(def.rela);
+  const allNames = new Set<string>(contentNames);
+  for (const name of contentNames) {
+    if ((sections.get(name)?.relocations.length ?? 0) > 0) allNames.add(relaSectionName(name));
   }
   allNames.add('.symtab');
   allNames.add('.strtab');
   allNames.add('.shstrtab');
   if (emitAttributes) allNames.add('.riscv.attributes');
-  // Any extra section the source defined also needs a name in .shstrtab.
-  for (const name of sections.keys()) allNames.add(name);
 
   const shstrResult = buildShstrtab([...allNames].sort());
   const shstrData = shstrResult.table;
   const shstrOffsets = shstrResult.offsets;
 
-  // Compute section layout to determine indices.
-  const { entries, indexMap } = computeSectionLayout(
+  // First layout pass to obtain stable section indices (sizes filled below).
+  const { indexMap } = computeSectionLayout(
     sections,
     0, // symtabSize - will update below
     0, // strtabSize
@@ -776,18 +789,20 @@ export const computeElfParts = (summary: LayoutSummary, marchAttr?: boolean): El
   // Build section data buffers.
   const symtabData = buildSymtabBuffer(symEntries, strOffsets);
 
-  // Build per-section rela buffers.
-  const relaTextData = buildRelaBuffer(sections.get('.text')?.relocations ?? [], symIdx);
-  const relaDataData = buildRelaBuffer(sections.get('.data')?.relocations ?? [], symIdx);
-  const relaRodataData = buildRelaBuffer(sections.get('.rodata')?.relocations ?? [], symIdx);
+  // Build per-section rela buffers, keyed by `.rela.<section>`.
+  const relaBuffers = new Map<string, Uint8Array>();
+  for (const name of contentNames) {
+    const relocs = sections.get(name)?.relocations ?? [];
+    if (relocs.length > 0) relaBuffers.set(relaSectionName(name), buildRelaBuffer(relocs, symIdx));
+  }
 
-  // Symtab section indices.
-  const strIndex = indexMap.get('.strtab') ?? entries.length;
+  // Symtab section index.
+  const strIndex = indexMap.get('.strtab') ?? 0;
 
   // Recompute layout with actual sizes.
   const {
     entries: finalEntries,
-    indexMap: finalIndexMap,
+    contentNames: finalContentNames,
     shoff: finalShoff,
     shstrndx: finalShstrndx,
     flags: finalFlags,
@@ -803,159 +818,114 @@ export const computeElfParts = (summary: LayoutSummary, marchAttr?: boolean): El
     firstGlobal
   );
 
-  const secCount = finalEntries.length;
-
   // Rebuild section header table with final layout.
   const shdrTable = buildSectionHeaders(finalEntries, shstrOffsets);
 
-  const ehdr = elfHeader(finalShoff, finalShstrndx, finalFlags, secCount);
+  const ehdr = elfHeader(finalShoff, finalShstrndx, finalFlags, finalEntries.length);
 
-  // Build sectionOffsets map for writeElfStream.
-  const sectionOffsets = new Map<string, number>();
-  for (const entry of finalEntries) {
-    if (entry.name.length > 0) sectionOffsets.set(entry.name, entry.offset);
-  }
+  const contentNameSet = new Set(finalContentNames);
+  const contentSections: ContentSection[] = finalEntries
+    .filter((entry) => contentNameSet.has(entry.name))
+    .map((entry) => ({
+      name: entry.name,
+      offset: entry.offset,
+      size: entry.size,
+      noBits: entry.type === SHT_NOBITS,
+    }));
 
-  return {
-    ehdr,
-    relaTextData,
-    relaDataData,
-    relaRodataData,
-    symtabData,
-    strData,
-    shstrData,
-    attrData,
-    shdrTable,
-    sectionIndexMap: finalIndexMap,
-    sectionOffsets,
-  };
+  const dataByName = new Map<string, Uint8Array>(relaBuffers);
+  dataByName.set('.symtab', symtabData);
+  dataByName.set('.strtab', strData);
+  dataByName.set('.shstrtab', shstrData);
+  if (emitAttributes) dataByName.set('.riscv.attributes', attrData);
+
+  const trailerSections: TrailerSection[] = finalEntries
+    .filter((entry) => entry.name.length > 0 && !contentNameSet.has(entry.name))
+    .flatMap((entry) => {
+      const data = dataByName.get(entry.name);
+      return data === undefined ? [] : [{ name: entry.name, offset: entry.offset, data }];
+    });
+
+  return { ehdr, contentSections, trailerSections, shdrTable };
 };
 
 /**
  * Write a complete ELF64 ET_REL object as an async generator that yields
- * individual file regions.  The yielded byte chunks are, in order:
- *   1. ELF header (64 bytes)
- *   2. All chunks from encodeGenerator: .text instruction chunks, then
- *      .data bytes, then .rodata bytes (the encode generator produces these
- *      in the correct order for the output ELF)
- *   3. .rela.text section data (if non-empty)
- *   4. .rela.data section data (if non-empty)
- *   5. .rela.rodata section data (if non-empty)
- *   6. .symtab section data
- *   7. .strtab section data
- *   8. .shstrtab section data
- *   9. .riscv.attributes section data (only if non-empty)
- *  10. Section header table
+ * individual file regions.  Chunks arrive tagged with their section: `.text`
+ * bytes are streamed immediately (it is always the first content section),
+ * while every other section's bytes are buffered and placed by section at the
+ * file offsets computed in `computeElfParts`.
  *
- * Text bytes are streamed per-instruction as produced by the encoder.
- * Data/rodata bytes are buffered by the encoder until EOF, then flushed
- * in section order (data before rodata).
+ * Yielded regions, in order: the ELF header, streamed `.text` bytes, the
+ * remaining content sections in file order, the trailer sections (rela,
+ * symtab, strtab, shstrtab, attributes), and the section header table.
  *
- * @param encodeChunks - Async generator from encode(). Yields .text chunks,
- * then .data bytes, then .rodata bytes.
+ * @param encodeChunks - Section-tagged chunks from `encode`.
  * @param parts - Pre-computed ELF parts from `computeElfParts`.
  * @yields The ELF object as a sequence of byte chunks.
  */
 export async function* writeElfStream(
-  encodeChunks: AsyncIterable<Uint8Array>,
-  parts: ElfParts,
-  textSize: number,
-  dataSize: number
+  encodeChunks: AsyncIterable<SectionChunk>,
+  parts: ElfParts
 ): AsyncGenerator<Uint8Array> {
-  // Helper: emit zero-padding bytes to advance fileOffset toward target.
-  const emitPad = function* (target: number, fileOffset: { v: number }): Generator<Uint8Array> {
-    while (fileOffset.v < target) {
-      const sz = Math.min(4096, target - fileOffset.v);
-      yield new Uint8Array(sz);
-      fileOffset.v += sz;
-    }
-  };
+  // `.text` is always the first content section (SECTION_ORDER); the streaming
+  // path relies on it, so fail loudly rather than silently corrupt the object.
+  const firstContent = parts.contentSections[0];
+  if (firstContent !== undefined && firstContent.name !== TEXT_SECTION) {
+    throw new Error(`internal: first content section is "${firstContent.name}", not ".text"`);
+  }
 
   yield parts.ehdr;
-  const fpos = { v: ELF64_EHDR_SIZE };
+  let fpos = ELF64_EHDR_SIZE;
 
-  // Phase 1: iterate encode chunks (text, then data, then rodata).
-  let textConsumed = 0;
-  let dataConsumed = 0;
-  let dataYielded = false;
-  let rodataYielded = false;
+  const textOffset =
+    parts.contentSections.find((section) => section.name === TEXT_SECTION)?.offset ??
+    ELF64_EHDR_SIZE;
 
+  // Stream `.text` bytes; buffer every other section's bytes by name.
+  const buffered = new Map<string, Uint8Array[]>();
   for await (const chunk of encodeChunks) {
-    if (textConsumed < textSize) {
-      // Text section: no padding needed (starts at ELF header boundary).
-      yield chunk;
-      textConsumed += chunk.length;
-      fpos.v += chunk.length;
-    } else if (!dataYielded) {
-      // First non-text byte: pad to .data offset, then yield.
-      const dataOffset = parts.sectionOffsets.get('.data') ?? fpos.v;
-      yield* emitPad(dataOffset, fpos);
-      yield chunk;
-      dataConsumed = chunk.length;
-      dataYielded = true;
-      fpos.v += chunk.length;
-    } else if (dataConsumed < dataSize || dataSize === 0) {
-      // Still in data section (or all data is one chunk).
-      // Check if this is the first data chunk (dataConsumed tracks pre-yield size).
-      if (dataSize === 0) {
-        // No data section; this is actually rodata. Fall through to rodata handling.
-        if (!rodataYielded) {
-          const rodataOffset = parts.sectionOffsets.get('.rodata') ?? fpos.v;
-          yield* emitPad(rodataOffset, fpos);
-          rodataYielded = true;
-        }
-        yield chunk;
-        fpos.v += chunk.length;
-      } else {
-        // Data chunk.
-        dataConsumed += chunk.length;
-        if (dataSize > 0 && dataConsumed > dataSize) {
-          // Overlap: this chunk straddles data→rodata boundary.
-          // Split conceptually: first dataSize - (dataConsumed - chunk.length) bytes are data,
-          // rest is rodata. But encode doesn't split chunks. Mark data as complete
-          // and treat excess as rodata.
-          if (!rodataYielded) {
-            const rodataOffset = parts.sectionOffsets.get('.rodata') ?? fpos.v;
-            yield* emitPad(rodataOffset, fpos);
-            rodataYielded = true;
-          }
-          yield chunk;
-          fpos.v += chunk.length;
-        } else {
-          yield chunk;
-          fpos.v += chunk.length;
-        }
+    if (chunk.section === TEXT_SECTION) {
+      if (fpos < textOffset) {
+        yield new Uint8Array(textOffset - fpos);
+        fpos = textOffset;
       }
-    } else {
-      // Rodata chunk.
-      if (!rodataYielded) {
-        const rodataOffset = parts.sectionOffsets.get('.rodata') ?? fpos.v;
-        yield* emitPad(rodataOffset, fpos);
-        rodataYielded = true;
+      if (chunk.bytes.length > 0) {
+        yield chunk.bytes;
+        fpos += chunk.bytes.length;
       }
-      yield chunk;
-      fpos.v += chunk.length;
+      continue;
+    }
+    if (chunk.bytes.length === 0) continue;
+    const list = buffered.get(chunk.section);
+    if (list === undefined) buffered.set(chunk.section, [chunk.bytes]);
+    else list.push(chunk.bytes);
+  }
+
+  // Emit buffered content sections in file order.
+  for (const section of parts.contentSections) {
+    if (section.name === TEXT_SECTION || section.noBits) continue;
+    const list = buffered.get(section.name);
+    if (list === undefined) continue;
+    if (section.offset > fpos) {
+      yield new Uint8Array(section.offset - fpos);
+      fpos = section.offset;
+    }
+    for (const bytes of list) {
+      yield bytes;
+      fpos += bytes.length;
     }
   }
 
-  // Trailer sections: pad to aligned offset, then yield section bytes.
-  for (const [sectionName, data] of [
-    ['.rela.text', parts.relaTextData],
-    ['.rela.data', parts.relaDataData],
-    ['.rela.rodata', parts.relaRodataData],
-    ['.symtab', parts.symtabData],
-    ['.strtab', parts.strData],
-    ['.shstrtab', parts.shstrData],
-    ['.riscv.attributes', parts.attrData],
-  ] as const) {
-    if (data.length === 0) continue;
-    const target = parts.sectionOffsets.get(sectionName) ?? fpos.v;
-    if (target > fpos.v) {
-      yield new Uint8Array(target - fpos.v);
-      fpos.v = target;
+  // Emit trailer sections in file order.
+  for (const trailer of parts.trailerSections) {
+    if (trailer.data.length === 0) continue;
+    if (trailer.offset > fpos) {
+      yield new Uint8Array(trailer.offset - fpos);
+      fpos = trailer.offset;
     }
-    yield data;
-    fpos.v += data.length;
+    yield trailer.data;
+    fpos += trailer.data.length;
   }
 
   yield parts.shdrTable;

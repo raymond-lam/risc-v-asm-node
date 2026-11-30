@@ -69,7 +69,7 @@ export type InstructionSignature = {
 // parameter names.  Register parameters start with rd/rs/rt/frd/frs/fs1/fs2/fd/vd/vs;
 // all others are treated as numbers.
 
-const INSTRUCTION_MAP: ReadonlyMap<
+export const INSTRUCTION_MAP: ReadonlyMap<
   string,
   Readonly<{
     readonly requires: readonly string[];
@@ -18071,5 +18071,3 @@ const INSTRUCTION_MAP: ReadonlyMap<
     },
   ],
 ]);
-
-export default INSTRUCTION_MAP;

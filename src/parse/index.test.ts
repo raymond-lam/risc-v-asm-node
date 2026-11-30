@@ -24,9 +24,9 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 
-import parse from '#parse';
+import { parse } from '#parse';
 import type { Statement } from '#parse';
-import type { SourceLine } from '#utils/sourceLine';
+import type { SourceLine } from '#source';
 import { asyncItems } from '#testing/stream';
 
 const NAME = 'test.s';
@@ -472,19 +472,13 @@ test('extension gating reports a missing requirement before operand arity or syn
   const lines: readonly SourceLine[] = [
     { text: 'fadd.d f1, f2, f3', source: { name: NAME, line: 1 } },
   ];
-  const statements = parse(asyncItems(lines), 0, {
-    set: new Set(['i', 'm']),
-    isa: 'rv64im',
-  });
+  const statements = parse(asyncItems(lines), 0, new Set(['i', 'm']));
   await assert.rejects(collectStatements(statements), /requires extension "d"/);
 
   const malformed: readonly SourceLine[] = [
     { text: 'c.li a0, not*valid', source: { name: NAME, line: 1 } },
   ];
-  const restricted = parse(asyncItems(malformed), 0, {
-    set: new Set(['i']),
-    isa: 'rv64i',
-  });
+  const restricted = parse(asyncItems(malformed), 0, new Set(['i']));
   await assert.rejects(collectStatements(restricted), /requires extension "c"/);
 });
 

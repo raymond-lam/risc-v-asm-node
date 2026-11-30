@@ -20,12 +20,11 @@
 // elsewhere.
 
 import { INSTRUCTION_MAP } from '#instructions';
-import { missingExtension } from '#march';
 import type { InstructionSignature } from '#instructions';
 import { isRegisterText } from '#parse/registers';
 import { parseIntegerLiteral } from '#utils/integer';
 import { SYMBOL_OFFSET_PATTERN, SYMBOL_PATTERN } from '#parse/labels';
-import type { SourceLocation } from '#utils/sourceLine';
+import type { SourceLocation } from '#source';
 
 // ── Operand & instruction statement model ────────────────────────────────────
 
@@ -219,7 +218,7 @@ const parseOperand = (text: string, source: SourceLocation): Operand => {
  * @param token - Mnemonic as written, including its original casing.
  * @param texts - Raw operand texts.
  * @param source - Location of the line the statement starts on.
- * @param allowedExtensions - The -march restriction to enforce, or undefined.
+ * @param extensions - The allowed ISA extension set, or null for no restriction.
  * @returns The parsed instruction statement.
  * @throws Error if the mnemonic is unknown or an operand is unsupported.
  */
@@ -228,19 +227,19 @@ export const parseInstruction = (
   token: string,
   texts: readonly string[],
   source: SourceLocation,
-  allowedExtensions?: { readonly set: ReadonlySet<string>; readonly isa: string }
+  extensions: ReadonlySet<string> | null = null
 ): Omit<InstructionStatement, 'modifiedOperands' | 'references' | 'signature'> => {
   const mnemonic = token.toLowerCase();
   const entry = INSTRUCTION_MAP.get(mnemonic);
   if (entry === undefined) {
     throw new Error(`${source.name}:${source.line}: unknown mnemonic "${token}"`);
   }
-  if (allowedExtensions) {
-    const missing = missingExtension(entry.requires, allowedExtensions.set);
-    if (missing !== null) {
+  if (extensions !== null) {
+    const missing = entry.requires.find((atom) => !extensions.has(atom));
+    if (missing !== undefined) {
       throw new Error(
         `Instruction "${mnemonic}" at line ${source.line} requires extension "${missing}" ` +
-          `which is not enabled by -march=${allowedExtensions.isa}`
+          `which is not enabled`
       );
     }
   }

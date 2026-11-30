@@ -14,5 +14,5 @@
  * limitations under the License.
  */
 
-export { default as INSTRUCTION_MAP } from '#instructions/instruction-map';
+export { INSTRUCTION_MAP } from '#instructions/instruction-map';
 export type { InstructionSignature } from '#instructions/instruction-map';

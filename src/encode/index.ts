@@ -18,14 +18,16 @@
 
 // Pass 2: turn placed statements into bytes.  Every address, size, and
 // relocation was decided by the statements pass, so this module only converts
-// instructions and directive payloads into bytes.  `.text` chunks stream out one
-// statement at a time; `.data` and `.rodata` are buffered until the end.
+// instructions and directive payloads into bytes.  Each chunk is tagged with the
+// section it belongs to so the ELF writer can route bytes by section.
 
 import { INSTRUCTION_MAP } from '#instructions';
 import { resolveOperands } from '#encode/operands';
 import { writeInteger } from '#utils/bytes';
 import type { DirectiveStatement, Statement } from '#parse';
-import type { SourceLocation } from '#utils/sourceLine';
+import { TEXT_SECTION } from '#layout';
+import type { SectionChunk } from '#layout';
+import type { SourceLocation } from '#source';
 
 // Local type matching DataOperand to avoid importing from sibling package.
 type DataOperand =
@@ -89,14 +91,18 @@ const contentBytes = (directive: DirectiveStatement): Uint8Array => {
  * otherwise the directive's own content.
  *
  * @param statement - Placed directive statement.
+ * @param executableSections - Sections whose alignment padding must be valid instructions.
  * @returns The bytes this directive contributes to its section.
  */
 const directiveBytes = (
   statement: DirectiveStatement &
-    Readonly<{ section: string; size: number; alignment: number; source: SourceLocation }>
+    Readonly<{ section: string; size: number; alignment: number; source: SourceLocation }>,
+  executableSections: ReadonlySet<string>
 ): Uint8Array => {
   if (statement.alignment === 0) return contentBytes(statement);
-  if (statement.section !== '.text') return new Uint8Array(statement.size);
+  // Non-executable sections pad with zero bytes; executable ones (`.text` and
+  // any custom section declared with the `x` flag) pad with whole instructions.
+  if (!executableSections.has(statement.section)) return new Uint8Array(statement.size);
   if (statement.size % 2 !== 0) {
     throw new Error(
       `${statement.source.name}:${statement.source.line}: padding ${statement.size} byte(s) ` +
@@ -116,16 +122,14 @@ const directiveBytes = (
 
 export async function* encode(
   statements: AsyncIterable<Statement>,
-  symbols: ReadonlyMap<string, number>
-): AsyncGenerator<Uint8Array, void> {
-  const dataChunks: Uint8Array[] = [];
-  const rodataChunks: Uint8Array[] = [];
-  const bufferedSections = new Map<string, Uint8Array[]>([
-    ['.data', dataChunks],
-    ['.rodata', rodataChunks],
-  ]);
-
+  symbols: ReadonlyMap<string, number>,
+  noBitsSections: ReadonlySet<string> = new Set(),
+  executableSections: ReadonlySet<string> = new Set([TEXT_SECTION])
+): AsyncGenerator<SectionChunk, void> {
   for await (const statement of statements) {
+    // NOBITS sections occupy no file space; never materialize their bytes.
+    if (noBitsSections.has(statement.section)) continue;
+
     if ('mnemonic' in statement) {
       const entry = INSTRUCTION_MAP.get(statement.mnemonic)!;
       const args = resolveOperands(statement.modifiedOperands, statement.signature, {
@@ -140,22 +144,13 @@ export async function* encode(
             `${bytes.length} byte(s) but the statements pass sized it as ${statement.size}`
         );
       }
-      yield bytes;
+      yield { section: statement.section, bytes };
       continue;
     }
 
     if (!('name' in statement)) continue;
 
-    const bytes = directiveBytes(statement);
-    if (statement.section === '.text') {
-      if (bytes.length > 0) yield bytes;
-      continue;
-    }
-    const buffer = bufferedSections.get(statement.section);
-    if (buffer !== undefined && bytes.length > 0) buffer.push(bytes);
+    const bytes = directiveBytes(statement, executableSections);
+    if (bytes.length > 0) yield { section: statement.section, bytes };
   }
-
-  // Yield buffered data, then rodata bytes after all text instruction chunks.
-  for (const chunk of dataChunks) yield chunk;
-  for (const chunk of rodataChunks) yield chunk;
 }

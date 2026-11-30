@@ -16,19 +16,17 @@
 
 /* oxlint-disable func-style -- Async generators cannot be written as arrow functions. */
 
-import { parseMarch, assertValidMarch } from '#march';
 import { encode } from '#encode';
-import { summarizeLayout } from '#layout';
+import { summarizeLayout, sectionIsExecutable, sectionIsNoBits } from '#layout';
 import { computeElfParts, writeElfStream } from '#elf';
 import { parse } from '#parse';
-import fileLines from '#utils/fileLines';
-import type { SourceLine } from '#utils/sourceLine';
-import { textLines } from '#utils/sourceLine';
+import type { SourceLine } from '#source';
+import { fileLines, textLines } from '#source';
 
 type AssembleOptions = Readonly<{
   defsym?: readonly string[];
   marchAttr?: boolean;
-  march?: string;
+  extensions?: ReadonlySet<string> | null;
 }>;
 
 /**
@@ -43,7 +41,7 @@ type AssembleOptions = Readonly<{
  * .riscv.attributes, and the section header table).
  *
  * @param input - Assembly source text, or file paths read in array order.
- * @param options - Predefined symbol definitions and ELF options.
+ * @param options - Predefined symbols, extension allow-list, and ELF options.
  * @yields The ELF64 ET_REL object as a sequence of byte chunks.
  */
 /**
@@ -59,21 +57,10 @@ export async function* assemble(
   input: string | readonly string[],
   options: AssembleOptions = {}
 ): AsyncGenerator<Uint8Array> {
-  // Parse -march if provided.  Default (no flag) is unrestricted — every
-  // mnemonic in INSTRUCTION_MAP assembles.
-  let allowedExtensions: { set: ReadonlySet<string>; isa: string } | undefined;
-  const marchValue = options.march;
-  if (marchValue !== undefined) {
-    const parsed = parseMarch(marchValue);
-    assertValidMarch(marchValue, parsed);
-    allowedExtensions = { set: parsed, isa: marchValue };
-  }
+  const extensions = options.extensions ?? null;
 
   // Pass 1: resolve labels, --defsym definitions, and section metadata.
-  const summary = await summarizeLayout(
-    parse(openSource(input), 0, allowedExtensions),
-    options.defsym
-  );
+  const summary = await summarizeLayout(parse(openSource(input), 0, extensions), options.defsym);
 
   // The encoder resolves symbol operands to plain addresses.
   const addresses = new Map(
@@ -82,12 +69,27 @@ export async function* assemble(
     )
   );
 
+  // Sections that occupy no file space (`.bss` and any `@nobits` section) are
+  // skipped by the encoder so their bytes are never materialized.
+  const noBitsSections = new Set(
+    [...summary.sections]
+      .filter(([name, info]) => sectionIsNoBits(name, info.sectionType))
+      .map(([name]) => name)
+  );
+  // Executable sections (`.text` and any `x`-flagged custom section) pad with
+  // valid instructions; everything else pads with zero bytes.
+  const executableSections = new Set(
+    [...summary.sections]
+      .filter(([name, info]) => sectionIsExecutable(name, info.flags))
+      .map(([name]) => name)
+  );
+
   const parts = computeElfParts(summary, options.marchAttr);
 
-  // Pass 2: Stream the ELF file.
-  // encode() yields .text instruction chunks (streamed), then .data bytes
-  // (buffered until EOF), then .rodata bytes (buffered until EOF).
-  const textSize = summary.sections.get('.text')?.size ?? 0;
-  const dataSize = summary.sections.get('.data')?.size ?? 0;
-  yield* writeElfStream(encode(parse(openSource(input)), addresses), parts, textSize, dataSize);
+  // Pass 2: stream the ELF file.  encode() tags every chunk with its section;
+  // writeElfStream streams `.text` and places the rest by section offset.
+  yield* writeElfStream(
+    encode(parse(openSource(input)), addresses, noBitsSections, executableSections),
+    parts
+  );
 }

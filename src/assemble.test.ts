@@ -133,71 +133,51 @@ test('assemble without -march allows any mnemonic including vector instructions'
   assert.strictEqual(text.length, 4);
 });
 
-test('assemble with -march=rv64im rejects c.addi', async () => {
+test('assemble with restricted extensions rejects c.addi', async () => {
   await assert.rejects(
-    () => collectBytes(assemble('c.addi x1, x0, 1', { march: 'rv64im' })),
+    () => collectBytes(assemble('c.addi x1, x0, 1', { extensions: new Set(['i', 'm']) })),
     /c\.addi.*requires extension "c"/
   );
 });
 
-test('assemble with -march=rv64im rejects mul instruction (requires m, but i,m present)', async () => {
-  // mul requires ['m'], and -march=rv64im has m, so this should succeed.
-  const buf = await collectBytes(assemble('mul x1, x2, x3', { march: 'rv64im' }));
+test('assemble with i and m extensions accepts mul', async () => {
+  const buf = await collectBytes(assemble('mul x1, x2, x3', { extensions: new Set(['i', 'm']) }));
   const text = readElfText(buf);
   assert.strictEqual(text.length, 4);
 });
 
-test('assemble with -march=rv64imc accepts c.addi and mul', async () => {
+test('assemble with i, m, and c extensions accepts c.addi and mul', async () => {
   const buf = await collectBytes(
-    assemble('c.addi x1, x0, 1\nmul x1, x2, x3', { march: 'rv64imc' })
+    assemble('c.addi x1, x0, 1\nmul x1, x2, x3', {
+      extensions: new Set(['i', 'm', 'c']),
+    })
   );
   const text = readElfText(buf);
   // c.addi = 2 bytes, mul = 4 bytes
   assert.strictEqual(text.length, 6);
 });
 
-test('assemble with -march=rv64gc accepts a-extension instruction (lr.d) and rejects v-extension', async () => {
-  // lr.d requires ['a'], which is part of g expansion.
+test('assemble with rv64gc extensions accepts lr.d and rejects vsetvli', async () => {
   // lr.d takes rd, (rs1), aq, rl.
-  const buf = await collectBytes(assemble('lr.d x1, (x2), 0, 0', { march: 'rv64gc' }));
+  const extensions = new Set(['i', 'm', 'a', 'f', 'd', 'zicsr', 'zifencei', 'c']);
+  const buf = await collectBytes(assemble('lr.d x1, (x2), 0, 0', { extensions }));
   const text = readElfText(buf);
   assert.strictEqual(text.length, 4);
 
   // vsetvli requires ['v'] which is not in g expansion
   await assert.rejects(
-    () => collectBytes(assemble('vsetvli x1, x0, 0', { march: 'rv64gc' })),
+    () => collectBytes(assemble('vsetvli x1, x0, 0', { extensions })),
     /vsetvli.*requires extension "v"/
   );
 });
 
-test('assemble with -march containing version digits parses correctly', async () => {
-  const buf = await collectBytes(assemble('addi x1, x0, 42', { march: 'rv64i2p1' }));
-  const text = readElfText(buf);
-  assert.strictEqual(text.length, 4);
-});
-
-test('assemble with -march naming unsupported extension errors', async () => {
-  await assert.rejects(
-    () => collectBytes(assemble('nop', { march: 'rv64i_unknown_ext' })),
-    /Unsupported extension/
-  );
-});
-
-test('assemble with malformed -march errors', async () => {
-  await assert.rejects(
-    () => collectBytes(assemble('nop', { march: 'imc' })),
-    /must start with rv32 or rv64/
-  );
-});
-
-test('assemble -march error message includes mnemonic, missing extension, and ISA string', async () => {
+test('assemble extension error message includes mnemonic and missing extension', async () => {
   try {
-    await collectBytes(assemble('c.addi x1, x0, 1', { march: 'rv64im' }));
+    await collectBytes(assemble('c.addi x1, x0, 1', { extensions: new Set(['i', 'm']) }));
     assert.fail('should have thrown');
   } catch (e) {
     const message = e instanceof Error ? e.message : String(e);
     assert.match(message, /c\.addi/);
     assert.match(message, /requires extension "c"/);
-    assert.match(message, /-march=rv64im/);
   }
 });

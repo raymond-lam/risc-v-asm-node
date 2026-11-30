@@ -16,10 +16,13 @@
 
 /* oxlint-disable func-style -- Async generators cannot be written as arrow functions. */
 
-// The provenance model for assembly source.  A line is never just text: it also
-// carries the file it came from and its line number, so every later stage can
-// report a real file:line without threading that context alongside the stream.
+// The provenance model for assembly source, plus the line sources that feed it.
+// A line is never just text: it also carries the file it came from and its line
+// number, so every later stage can report a real file:line without threading
+// that context alongside the stream.
 
+import { createReadStream } from 'node:fs';
+import { createInterface } from 'node:readline/promises';
 import { Readable } from 'node:stream';
 
 /** Where a piece of source came from.  `line` is one-based. */
@@ -48,3 +51,29 @@ export const textLines = (text: string, name = TEXT_SOURCE_NAME): AsyncIterable<
   Readable.from(
     text.split(/\r?\n/).map((line, index) => ({ text: line, source: { name, line: index + 1 } }))
   );
+
+/**
+ * Yield lines from each input file in order, closing streams after use.  Each
+ * line records its file path and its one-based line number.
+ *
+ * @param filePaths - File paths to read.
+ * @yields Lines from each file.
+ */
+export const fileLines = async function* (
+  filePaths: readonly string[]
+): AsyncGenerator<SourceLine> {
+  for (const file of filePaths) {
+    const stream = createReadStream(file);
+    const lines = createInterface({ input: stream, crlfDelay: Infinity });
+    let lineNumber = 0;
+    try {
+      for await (const line of lines) {
+        lineNumber += 1;
+        yield { text: line, source: { name: file, line: lineNumber } };
+      }
+    } finally {
+      lines.close();
+      stream.destroy();
+    }
+  }
+};

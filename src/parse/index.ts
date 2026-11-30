@@ -33,7 +33,7 @@ import type { Statement } from '#parse/types';
 import { parseInstruction } from '#parse/instructions';
 import { assertInstructionAllowed, placeInstruction } from '#parse/placement';
 import { extractLabels, TOKEN_PATTERN } from '#parse/labels';
-import type { SourceLine, SourceLocation } from '#utils/sourceLine';
+import type { SourceLine, SourceLocation } from '#source';
 import { splitArgs, splitOutsideQuotes, stripComment } from '#utils/string';
 
 // Re-export types needed by consumers of this package.
@@ -49,15 +49,15 @@ export type { DirectiveStatement, Statement } from '#parse/types';
  *
  * @param lines - Raw source lines in file order, each carrying its origin.
  * @param startAddress - Address assigned to the first `.text` byte.
- * @param allowedExtensions - The -march restriction to enforce, or undefined.
+ * @param extensions - The allowed ISA extension set, or null for no restriction.
  * @returns Each statement with its labels, position, size, and relocations.
  * @throws Error if a label is malformed or duplicated, a statement is not
  * supported, an address overflows, or the input ends mid-continuation.
  */
-const parse = async function* (
+export const parse = async function* (
   lines: AsyncIterable<SourceLine>,
   startAddress = 0,
-  allowedExtensions?: { readonly set: ReadonlySet<string>; readonly isa: string }
+  extensions: ReadonlySet<string> | null = null
 ): AsyncGenerator<Statement> {
   assertStartAddress(startAddress);
 
@@ -139,7 +139,7 @@ const parse = async function* (
       }
 
       assertInstructionAllowed(section, source);
-      const instruction = parseInstruction(token, texts, source, allowedExtensions);
+      const instruction = parseInstruction(token, texts, source, extensions);
       const statement = placeInstruction(
         instruction,
         takeLabels(source),
@@ -173,6 +173,3 @@ const parse = async function* (
     };
   }
 };
-
-export default parse;
-export { parse };

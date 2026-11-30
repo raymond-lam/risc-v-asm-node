@@ -15,7 +15,7 @@
  */
 
 import type { InstructionStatement } from '#parse/instructions';
-import type { SourceLocation } from '#utils/sourceLine';
+import type { SourceLocation } from '#source';
 import type { RelocationSpec } from '#relocation';
 
 /** One element of a data directive: a literal, or a symbol plus a constant offset. */
