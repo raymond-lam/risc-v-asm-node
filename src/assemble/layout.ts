@@ -25,8 +25,8 @@
    invariant that every statement is visited exactly once. */
 
 import { parseIntegerLiteral } from '#utils/integer';
-import type { RelocationSpec } from '#parse';
-import type { Statement } from '#parse';
+import type { RelocationSpec } from '#assemble/parse';
+import type { Statement } from '#assemble/parse';
 
 /** The one section that always exists and holds executable code. */
 export const TEXT_SECTION = '.text';

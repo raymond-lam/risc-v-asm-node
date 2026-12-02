@@ -24,9 +24,9 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 
-import { parse } from '#parse';
-import type { Statement } from '#parse';
-import type { SourceLine } from '#source';
+import { parse } from '#assemble/parse';
+import type { Statement } from '#assemble/parse';
+import type { SourceLine } from '#assemble/source';
 import { asyncItems } from '#testing/stream';
 
 const NAME = 'test.s';

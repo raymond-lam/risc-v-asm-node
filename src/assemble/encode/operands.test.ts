@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { resolveOperands } from '#encode/operands';
-import type { InstructionSignature } from '#instructions';
+import { resolveOperands } from '#assemble/encode/operands';
+import type { InstructionSignature } from '#assemble/instructions';
 
 const emptySymbols = new Map<string, number>();
 // These unit signatures carry no mnemonic of their own; the label only

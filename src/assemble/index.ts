@@ -16,12 +16,14 @@
 
 /* oxlint-disable func-style -- Async generators cannot be written as arrow functions. */
 
-import { encode } from '#encode';
-import { summarizeLayout, sectionIsExecutable, sectionIsNoBits } from '#layout';
-import { computeElfParts, writeElfStream } from '#elf';
-import { parse } from '#parse';
-import type { SourceLine } from '#source';
-import { fileLines, textLines } from '#source';
+import { encode } from '#assemble/encode';
+import { summarizeLayout, sectionIsExecutable, sectionIsNoBits } from '#assemble/layout';
+import { computeElfParts, writeElfStream } from '#assemble/elf';
+import { parse } from '#assemble/parse';
+import type { SourceLine } from '#assemble/source';
+import { fileLines, textLines } from '#assemble/source';
+
+export { INSTRUCTION_MAP } from '#assemble/instructions';
 
 type AssembleOptions = Readonly<{
   defsym?: readonly string[];

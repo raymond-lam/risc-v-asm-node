@@ -17,8 +17,8 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 
-import { selectSignature } from '#parse/instructions';
-import type { InstructionSignature } from '#instructions';
+import { selectSignature } from '#assemble/parse/instructions';
+import type { InstructionSignature } from '#assemble/instructions';
 
 // ── signature selection ──
 

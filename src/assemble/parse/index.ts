@@ -28,19 +28,19 @@ import {
   assertDirectiveAllowed,
   assertStartAddress,
   ASSIGNMENT_PATTERN,
-} from '#parse/directives';
-import type { Statement } from '#parse/types';
-import { parseInstruction } from '#parse/instructions';
-import { assertInstructionAllowed, placeInstruction } from '#parse/placement';
-import { extractLabels, TOKEN_PATTERN } from '#parse/labels';
-import type { SourceLine, SourceLocation } from '#source';
+} from '#assemble/parse/directives';
+import type { Statement } from '#assemble/parse/types';
+import { parseInstruction } from '#assemble/parse/instructions';
+import { assertInstructionAllowed, placeInstruction } from '#assemble/parse/placement';
+import { extractLabels, TOKEN_PATTERN } from '#assemble/parse/labels';
+import type { SourceLine, SourceLocation } from '#assemble/source';
 import { splitArgs, splitOutsideQuotes, stripComment } from '#utils/string';
 
 // Re-export types needed by consumers of this package.
-export { parseOperator } from '#parse/instructions';
-export { CSR_NAMES, resolveRegister } from '#parse/registers';
+export { parseOperator } from '#assemble/parse/instructions';
+export { CSR_NAMES, resolveRegister } from '#assemble/parse/registers';
 export type { RelocationSpec } from '#relocation';
-export type { DirectiveStatement, Statement } from '#parse/types';
+export type { DirectiveStatement, Statement } from '#assemble/parse/types';
 
 // ── The parse generator ────────────────────────────────────────────────────
 

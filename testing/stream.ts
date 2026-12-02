@@ -1,6 +1,6 @@
 import { Readable } from 'node:stream';
-import { parse } from '#parse';
-import type { Statement } from '#parse';
+import { parse } from '#assemble/parse';
+import type { Statement } from '#assemble/parse';
 
 /**
  * Turn an array of source lines into an async line stream.

@@ -39,7 +39,7 @@ import {
   encodeZcmt,
   encodeZimop,
   encodeZimopRR,
-} from '#instructions/formats';
+} from '#assemble/instructions/formats';
 
 const bytes = (...values: number[]): Uint8Array => Uint8Array.from(values);
 

@@ -18,8 +18,8 @@
 // relocations for a parsed instruction at a known section address.  This module
 // does not parse source text into semantic operands; that is instructions.ts.
 
-import { INSTRUCTION_MAP } from '#instructions';
-import type { InstructionSignature } from '#instructions';
+import { INSTRUCTION_MAP } from '#assemble/instructions';
+import type { InstructionSignature } from '#assemble/instructions';
 import {
   R_RISCV_HI20,
   R_RISCV_LO12_I,
@@ -30,12 +30,12 @@ import {
 } from '#relocation';
 import { ADDRESS_PART_RELOCATION, OPERATOR_RELOCATION } from '#relocation';
 import type { RelocationSpec } from '#relocation';
-import { parseOperator, selectSignature } from '#parse/instructions';
-import type { InstructionStatement } from '#parse/instructions';
-import type { Statement } from '#parse/types';
-import { isRegisterText } from '#parse/registers';
+import { parseOperator, selectSignature } from '#assemble/parse/instructions';
+import type { InstructionStatement } from '#assemble/parse/instructions';
+import type { Statement } from '#assemble/parse/types';
+import { isRegisterText } from '#assemble/parse/registers';
 import { parseIntegerLiteral } from '#utils/integer';
-import type { SourceLocation } from '#source';
+import type { SourceLocation } from '#assemble/source';
 
 type InstructionEntry = NonNullable<ReturnType<typeof INSTRUCTION_MAP.get>>;
 

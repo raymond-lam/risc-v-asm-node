@@ -23,10 +23,10 @@
 import { parseIntegerLiteral } from '#utils/integer';
 import { R_RISCV_32, R_RISCV_64 } from '#relocation';
 import type { RelocationSpec } from '#relocation';
-import { SYMBOL_OFFSET_PATTERN, SYMBOL_PATTERN } from '#parse/labels';
-import type { SourceLocation } from '#source';
+import { SYMBOL_OFFSET_PATTERN, SYMBOL_PATTERN } from '#assemble/parse/labels';
+import type { SourceLocation } from '#assemble/source';
 import { decodeString, unquote } from '#utils/string';
-import type { DataOperand, DirectiveStatement, Statement } from '#parse/types';
+import type { DataOperand, DirectiveStatement, Statement } from '#assemble/parse/types';
 
 /** Built-in section names that directives select without naming a new one. */
 const BUILTIN_SECTIONS: ReadonlySet<string> = new Set(['.text', '.data', '.rodata', '.bss']);

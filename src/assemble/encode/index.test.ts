@@ -17,8 +17,8 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 
-import { encode } from '#encode';
-import { INSTRUCTION_MAP } from '#instructions';
+import { encode } from '#assemble/encode';
+import { INSTRUCTION_MAP } from '#assemble/instructions';
 import { collectEncode } from '#testing/encode';
 import { sourceLines, sourceStatements } from '#testing/stream';
 
@@ -107,7 +107,7 @@ test('encoded bytes length matches instructionSize for every mnemonic in encode'
   // This verifies that the instructionSize metadata agrees with the actual
   // produced bytes for every instruction.  We walk INSTRUCTION_MAP to get
   // one test case per entry.
-  const instrModule = await import('#instructions');
+  const instrModule = await import('#assemble/instructions');
   const INSTRUCTION_MAP = instrModule.INSTRUCTION_MAP;
   const sourceLinesFor = (await import('#testing/stream')).sourceLines;
   const { collectEncode } = await import('#testing/encode');

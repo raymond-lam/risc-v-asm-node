@@ -873,7 +873,7 @@ import {
   encodeVsm4rVs,
   encodeVsm3cVi,
   encodeVsm3meVv,
-} from '#instructions/canonical';
+} from '#assemble/instructions/canonical';
 
 const bytes = (...values: number[]): Uint8Array => Uint8Array.from(values);
 

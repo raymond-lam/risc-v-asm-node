@@ -18,8 +18,8 @@
 // InstructionSignature; this module contains no source statement parsing.
 
 import { parseIntegerLiteral } from '#utils/integer';
-import { CSR_NAMES, parseOperator, resolveRegister } from '#parse';
-import type { InstructionSignature } from '#instructions';
+import { CSR_NAMES, parseOperator, resolveRegister } from '#assemble/parse';
+import type { InstructionSignature } from '#assemble/instructions';
 
 type EncodeContext = Readonly<{
   address: number;
