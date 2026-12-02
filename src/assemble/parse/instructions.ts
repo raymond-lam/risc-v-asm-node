@@ -19,12 +19,12 @@
 // registry signature that describes those operands; placement and encoding live
 // elsewhere.
 
-import { INSTRUCTION_MAP } from '#instructions';
-import type { InstructionSignature } from '#instructions';
-import { isRegisterText } from '#parse/registers';
+import { INSTRUCTION_MAP } from '#assemble/instructions';
+import type { InstructionSignature } from '#assemble/instructions';
+import { isRegisterText } from '#assemble/parse/registers';
 import { parseIntegerLiteral } from '#utils/integer';
-import { SYMBOL_OFFSET_PATTERN, SYMBOL_PATTERN } from '#parse/labels';
-import type { SourceLocation } from '#source';
+import { SYMBOL_OFFSET_PATTERN, SYMBOL_PATTERN } from '#assemble/parse/labels';
+import type { SourceLocation } from '#assemble/source';
 
 // ── Operand & instruction statement model ────────────────────────────────────
 

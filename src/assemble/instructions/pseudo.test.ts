@@ -35,7 +35,7 @@ import {
   encodeVxorVi,
   encodeSlli,
   encodeSubw,
-} from '#instructions/canonical';
+} from '#assemble/instructions/canonical';
 import {
   encodeCall,
   encodeLa,
@@ -70,8 +70,8 @@ import {
   encodeVwcvtuXXV,
   encodeZextB,
   encodeZextH,
-} from '#instructions/pseudo';
-import * as pseudo from '#instructions/pseudo';
+} from '#assemble/instructions/pseudo';
+import * as pseudo from '#assemble/instructions/pseudo';
 
 const concat = (...instructions: Uint8Array[]): Uint8Array => {
   const result = new Uint8Array(
@@ -164,7 +164,7 @@ test('li handles RV64 boundaries with the specified generic expansion', () => {
 });
 
 test('sext.w remains the RV64 addiw alias', async () => {
-  const { encodeSextW } = await import('#instructions/pseudo');
+  const { encodeSextW } = await import('#assemble/instructions/pseudo');
   assertBytes(encodeSextW(9, 10), encodeAddiw(9, 10, 0));
 });
 

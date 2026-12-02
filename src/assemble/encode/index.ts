@@ -21,13 +21,13 @@
 // instructions and directive payloads into bytes.  Each chunk is tagged with the
 // section it belongs to so the ELF writer can route bytes by section.
 
-import { INSTRUCTION_MAP } from '#instructions';
-import { resolveOperands } from '#encode/operands';
+import { INSTRUCTION_MAP } from '#assemble/instructions';
+import { resolveOperands } from '#assemble/encode/operands';
 import { writeInteger } from '#utils/bytes';
-import type { DirectiveStatement, Statement } from '#parse';
-import { TEXT_SECTION } from '#layout';
-import type { SectionChunk } from '#layout';
-import type { SourceLocation } from '#source';
+import type { DirectiveStatement, Statement } from '#assemble/parse';
+import { TEXT_SECTION } from '#assemble/layout';
+import type { SectionChunk } from '#assemble/layout';
+import type { SourceLocation } from '#assemble/source';
 
 // Local type matching DataOperand to avoid importing from sibling package.
 type DataOperand =

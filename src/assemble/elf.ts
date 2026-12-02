@@ -17,15 +17,15 @@
 /* oxlint-disable func-style -- The export-default const uses a named arrow function. */
 /* oxlint-disable complexity -- computeSectionLayout and computeElfParts are inherently complex state machines for ELF layout */
 
-import type { RelocationSpec } from '#parse';
-import type { LayoutSummary, SectionChunk, SectionInfo, SymbolInfo } from '#layout';
+import type { RelocationSpec } from '#assemble/parse';
+import type { LayoutSummary, SectionChunk, SectionInfo, SymbolInfo } from '#assemble/layout';
 import {
   SECTION_ORDER,
   TEXT_SECTION,
   sectionDefaultAlignment,
   sectionDefaultFlags,
   sectionIsNoBits,
-} from '#layout';
+} from '#assemble/layout';
 import { bytes16, bytes32, bytes64 } from '#utils/bytes';
 
 // ---------------------------------------------------------------------------

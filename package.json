@@ -1,7 +1,7 @@
 {
   "name": "risc-v-asm",
   "version": "0.0.0",
-  "description": "Lightweight RISC-V RV64I/RV64M assembler and instruction encoder for Node.js with a GNU-as-style CLI, flat binary output, and Intel HEX support.",
+  "description": "Lightweight RISC-V RV64I/RV64M assembler and instruction encoder for Node.js with a GNU-as-style CLI.",
   "license": "Apache-2.0",
   "type": "module",
   "sideEffects": false,
@@ -15,23 +15,38 @@
       "default": "./dist/index.js"
     },
     "#assemble": {
-      "@risc-v-asm/source": "./src/assemble.ts"
+      "@risc-v-asm/source": "./src/assemble/index.ts"
     },
-    "#encode": {
-      "@risc-v-asm/source": "./src/encode/index.ts"
+    "#assemble/bin": {
+      "@risc-v-asm/source": "./src/assemble/bin.ts"
     },
-    "#instructions": {
-      "@risc-v-asm/source": "./src/instructions/index.ts"
+    "#assemble/encode": {
+      "@risc-v-asm/source": "./src/assemble/encode/index.ts"
+    },
+    "#assemble/instructions": {
+      "@risc-v-asm/source": "./src/assemble/instructions/index.ts"
+    },
+    "#assemble/parse": {
+      "@risc-v-asm/source": "./src/assemble/parse/index.ts"
+    },
+    "#assemble/elf": {
+      "@risc-v-asm/source": "./src/assemble/elf.ts"
+    },
+    "#assemble/layout": {
+      "@risc-v-asm/source": "./src/assemble/layout.ts"
+    },
+    "#assemble/source": {
+      "@risc-v-asm/source": "./src/assemble/source.ts"
     },
     "#package.json": {
       "@risc-v-asm/source": "./package.json",
       "default": "./package.json"
     },
-    "#*": {
-      "@risc-v-asm/source": "./src/*.ts"
+    "#relocation": {
+      "@risc-v-asm/source": "./src/relocation.ts"
     },
-    "#parse": {
-      "@risc-v-asm/source": "./src/parse/index.ts"
+    "#utils/*": {
+      "@risc-v-asm/source": "./src/utils/*.ts"
     }
   },
   "exports": {

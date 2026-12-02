@@ -20,7 +20,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
 
-import { assemble } from '#index';
+import { assemble } from '#assemble';
 import { collectBytes } from '#testing/stream';
 
 /**

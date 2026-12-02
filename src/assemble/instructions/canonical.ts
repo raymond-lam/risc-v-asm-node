@@ -56,7 +56,7 @@ import {
   encodeZcmt,
   encodeZimop,
   encodeZimopRR,
-} from '#instructions/formats';
+} from '#assemble/instructions/formats';
 
 /** Encode lr.d (rv64_a) as a 32-bit instruction. */
 export const encodeLrD = (rd: number, rs1: number, aq: number, rl: number): Uint8Array =>

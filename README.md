@@ -35,7 +35,7 @@ a global install).
 ### Synopsis
 
 ```sh
-risc-v-asm [options] [file...]
+risc-v-asm as [options] [file...]
 ```
 
 Input files are assembled in order and labels may refer across file boundaries.
@@ -102,19 +102,19 @@ redundant no-op; use `--mno-arch-attr` to omit the section.
 
 ```sh
 # Assemble to a.out (ELF64 ET_REL)
-risc-v-asm -mno-relax program.s
+risc-v-asm as -mno-relax program.s
 
 # Choose the output file
-risc-v-asm -mno-relax -o program.o program.s
+risc-v-asm as -mno-relax -o program.o program.s
 
 # Write the object to stdout
-risc-v-asm -mno-relax -o - program.s
+risc-v-asm as -mno-relax -o - program.s
 
 # Read source from stdin
-cat program.s | risc-v-asm -mno-relax -o program.o
+cat program.s | risc-v-asm as -mno-relax -o program.o
 
 # Restrict to an ISA and define an absolute symbol
-risc-v-asm -mno-relax -march=rv64im --defsym=base=0x200 -o program.o program.s
+risc-v-asm as -mno-relax -march=rv64im --defsym=base=0x200 -o program.o program.s
 ```
 
 ---

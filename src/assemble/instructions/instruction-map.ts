@@ -14,8 +14,8 @@
  * limitations under the License.
  */
 
-import * as canonical from '#instructions/canonical';
-import * as pseudo from '#instructions/pseudo';
+import * as canonical from '#assemble/instructions/canonical';
+import * as pseudo from '#assemble/instructions/pseudo';
 import * as relocations from '#relocation';
 
 export type InstructionSignature = {

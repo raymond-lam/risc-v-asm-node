@@ -45,13 +45,15 @@ It is **not** a full GNU assembler. Absent by design:
 - **Node.js >= 24.2** (`package.json` `engines.node`; needed for `import.meta.main`).
 - **`"type": "module"`**; no CommonJS dual-publishing.
 - **TypeScript 7** (`^7.0.2`) with `target: ES2022` and `module: ESNext`.
-- **Package-import `#` specifiers** everywhere — `#assemble`, `#encode`,
-  `#parse`, `#instructions`, `#relocation`, `#utils/*`, `#testing/*`. There are
-  no relative imports in source, tests, or test helpers.
+- **Package-import `#` specifiers** everywhere — `#assemble`, `#assemble/encode`,
+  `#assemble/parse`, `#assemble/instructions`, `#relocation`, `#elf`, `#layout`,
+  `#source`, `#utils/*`, `#testing/*`. There are no relative imports in source,
+  tests, or test helpers.
 - **`moduleResolution: "bundler"`**; `tsconfig.json` maps `#*` → `./src/*` and
   `#testing/*` → `./testing/*`. Wildcard paths cannot reach a directory, so
-  package roots (`#assemble`, `#encode`, `#parse`, `#instructions`) are explicit
-  entries in the `package.json` `imports` map.
+  package roots (`#assemble`, `#assemble/encode`, `#assemble/parse`,
+  `#assemble/instructions`, `#elf`, `#layout`) are explicit entries in the
+  `package.json` `imports` map.
 - **Commander** (`^15.0.0`) is the only runtime dependency.
 
 ---
@@ -88,78 +90,78 @@ subset. Run `npm run build` when the change touches public types or entry points
 ```
 src/
 ├── index.ts                 # Public barrel — export { assemble } from '#assemble'
-├── assemble.ts              # Orchestrator: AssembleOptions + assemble() generator
-├── bin.ts                   # Executable entry, CLI, and -march string parsing/validation
-├── encode/                  # Package: statements → section bytes (barrel: #encode)
-│   ├── index.ts             # The `encode` async generator (statements → bytes)
-│   └── operands.ts          # resolveOperands, resolveRegister-adjacent encoding, resolveCsrName
-├── elf.ts                   # ELF64 header/trailer computation and streaming writer
-├── layout.ts                # summarizeLayout fold, defsym, section model
+├── bin.ts                   # Executable entry, CLI with `as` subcommand
+├── elf.ts                   # ELF64 header/trailer computation (linker will reuse)
+├── layout.ts                # summarizeLayout, defsym, section model (linker will reuse)
+├── relocation.ts            # Leaf: R_RISCV_* constants, RelocationSpec (linker will reuse)
 ├── source.ts                # SourceLocation/SourceLine model, textLines, fileLines (leaf)
-├── parse/                   # Package: source → semantic, placed statements (barrel: #parse)
-│   ├── index.ts             # Streaming parser; default + named `parse`
-│   ├── instructions.ts      # Mnemonic/operand parsing, signature selection, %hi/%lo parsing
-│   ├── placement.ts         # Instruction sizing, references, relocation construction
-│   ├── directives.ts        # Directive payload extraction and placement
-│   ├── labels.ts            # Label extraction and symbol-name patterns
-│   ├── registers.ts         # Integer-register and CSR name→number tables (leaf)
-│   └── types.ts             # Cycle-breakers only: DataOperand, DirectiveStatement,
-│                            # LabelsStatement, Statement
-├── instructions/
-│   ├── index.ts             # Package barrel — INSTRUCTION_MAP and signature types
-│   ├── instruction-map.ts   # The sole mnemonic→encoding registry
-│   ├── formats.ts           # Encoder primitives (R/I/S/B/J/U/V/…)
-│   ├── canonical.ts         # Standard RV64I/RV64M encoders
-│   └── pseudo.ts            # Pseudo-instruction expansion encoders
-├── relocation.ts            # Leaf: R_RISCV_* constants, RelocationSpec, static tables
-├── march.ts                 # (removed — see §6)
-└── utils/
-    ├── bytes.ts             # Little-endian integer serializers
-    ├── integer.ts           # parseIntegerLiteral
-    └── string.ts            # Quote-aware comment/separator/operand/string helpers
+├── utils/
+│   ├── bytes.ts             # Little-endian integer serializers
+│   ├── integer.ts           # parseIntegerLiteral
+│   └── string.ts            # Quote-aware comment/separator/operand/string helpers
+└── assemble/                # Assembler package (prepare for future linker)
+    ├── index.ts             # Orchestrator: AssembleOptions + assemble() generator
+    ├── encode/              # Package: statements → section bytes (barrel: #assemble/encode)
+    │   ├── index.ts         # The `encode` async generator (statements → bytes)
+    │   └── operands.ts      # resolveOperands, resolveRegister-adjacent encoding
+    ├── instructions/        # Package: instruction registry + encoders (barrel: #assemble/instructions)
+    │   ├── index.ts         # Package barrel — INSTRUCTION_MAP and signature types
+    │   ├── instruction-map.ts # The sole mnemonic→encoding registry
+    │   ├── formats.ts       # Encoder primitives (R/I/S/B/J/U/V/…)
+    │   ├── canonical.ts     # Standard RV64I/RV64M encoders
+    │   └── pseudo.ts        # Pseudo-instruction expansion encoders
+    └── parse/               # Package: source → semantic, placed statements (barrel: #assemble/parse)
+        ├── index.ts         # Streaming parser; default + named `parse`
+        ├── instructions.ts  # Mnemonic/operand parsing, signature selection, %hi/%lo parsing
+        ├── placement.ts     # Instruction sizing, references, relocation construction
+        ├── directives.ts    # Directive payload extraction and placement
+        ├── labels.ts        # Label extraction and symbol-name patterns
+        ├── registers.ts     # Integer-register and CSR name→number tables (leaf)
+        └── types.ts         # Cycle-breakers only: DataOperand, DirectiveStatement,
+                           # LabelsStatement, Statement
 ```
 
 ### Dependency direction
 
 ```
 relocation.ts (leaf)
-parse/registers.ts (leaf)
+parse/registers.ts (leaf)        [inside assemble/]
 source.ts (leaf)
         │
-        ├── instructions/ ──► relocation.ts
-        ├── parse/ ─────────► instructions/, relocation.ts, source.ts, utils/
-        ├── layout.ts ──────► parse/, utils/
-        ├── encode/ ────────► parse/, instructions/, relocation.ts, source.ts, utils/
-        ├── elf.ts ─────────► layout.ts
-        ├── assemble.ts ────► encode/, layout.ts, elf.ts, parse/, source.ts
-        ├── index.ts ───────► assemble.ts
-        └── bin.ts ─────────► index.ts, instructions/ (for -march validation)
+        ├── assemble/instructions/ ──► relocation.ts
+        ├── assemble/parse/ ────────► instructions/, relocation.ts, source.ts, utils/
+        ├── layout.ts ──────────────► assemble/parse/, utils/
+        ├── assemble/encode/ ───────► assemble/parse/, assemble/instructions/, relocation.ts, source.ts, utils/
+        ├── elf.ts ─────────────────► layout.ts, assemble/parse/ (types only)
+        ├── assemble/index.ts ──────► assemble/encode/, layout.ts, elf.ts, assemble/parse/, source.ts
+        ├── index.ts ───────────────► assemble/index.ts
+        └── bin.ts ─────────────────► #assemble, #assemble/instructions
 ```
 
-- `relocation.ts`, `parse/registers.ts`, and `source.ts` are **leaves**: they
+- `relocation.ts`, `assemble/parse/registers.ts`, and `source.ts` are **leaves**: they
   import nothing (only Node built-ins in `source.ts`).
 - `elf.ts` depends on `layout.ts`, never the reverse.
-- `encode/` and `layout.ts` never import `elf.ts` or `assemble.ts`.
-- `assemble.ts` is the only place that composes all stages.
+- `assemble/encode/` and `layout.ts` never import `elf.ts` or `assemble/index.ts`.
+- `assemble/index.ts` is the only place that composes all stages.
 - No cycles. `types.ts` exists solely to break the one real cycle between
-  `parse/index.ts` and `parse/directives.ts`.
+  `assemble/parse/index.ts` and `assemble/parse/directives.ts`.
 
 ### Package rule
 
-Every directory with an `index.ts` is a **package** (`encode/`, `parse/`,
-`instructions/`). Non-barrel modules in that directory are private outside the
+Every directory with an `index.ts` is a **package** (`assemble/encode/`,
+`assemble/parse/`, `assemble/instructions/`). Non-barrel modules in that directory are private outside the
 package: they may be imported by siblings through the package namespace
-(e.g. `#encode/operands` from `#encode/index.ts`) or by `src/**/*.test.ts`
+(e.g. `#assemble/encode/operands` from `#assemble/encode/index.ts`) or by `src/**/*.test.ts`
 files. Tests are exempt from the sibling-private restriction but must still use
 `#` imports. Oxlint generates `no-restricted-imports` entries from the
 `src/**/index.ts` discovery in `oxlint.config.ts`.
 
 ### `types.ts` rule
 
-`src/parse/types.ts` contains **only** types that must be shared to break a
+`src/assemble/parse/types.ts` contains **only** types that must be shared to break a
 circular import. Today that is exactly `DataOperand`, `DirectiveStatement`,
 `LabelsStatement`, and `Statement` (`Statement` imports `InstructionStatement`
-from `#parse/instructions`). Every other type lives in the module that defines
+from `#assemble/parse/instructions`). Every other type lives in the module that defines
 and owns it.
 
 ### Export style and convention
@@ -177,7 +179,7 @@ default` is banned.**
   `export { assemble } from '#assemble';`). A module that _defines_ `parse` uses
   `export const parse = ...`, not a trailing `export { parse };`.
 - Barrel files (`index.ts`) re-export by name regardless of count. They may also
-  define-and-export inline (e.g. `parse/index.ts` exports its own `parse`).
+  define-and-export inline (e.g. `assemble/parse/index.ts` exports its own `parse`).
 - **Do not export a type or function that is not used outside its module.**
   Tests do **not** count as external use, and a barrel re-export by itself does
   not count either.
@@ -185,7 +187,7 @@ default` is banned.**
   declaration form is mandatory (JS has no arrow generator), so they are
   `export async function* name(...)` inline.
 - Example: `src/index.ts` is exactly
-  `export { assemble } from '#assemble';`; `src/assemble.ts` declares
+  `export { assemble } from '#assemble';`; `src/assemble/index.ts` declares
   `export async function* assemble(...)` inline.
 
 ### Boundary philosophy
@@ -200,16 +202,18 @@ Parsing user-facing **strings** into typed **structures** is the CLI's job
 - `--defsym` remains `readonly string[]` because each entry is a simple
   `symbol=value` pair parsed once during layout.
 
-### Transient architecture (intentional)
+### Package layout rationale (linker-ready)
 
-The current shape is a deliberate waypoint:
+The current layout is deliberate:
 
-- `assemble.ts` is at the source root; the `encode/` package holds the encoder.
-- `layout.ts`, `elf.ts`, `relocation.ts`, and `utils/` are shared foundation and
-  stay outside `assemble/` so a future `link/` package can reuse them.
-- The eventual endgame is `assemble/` (with `assemble/index.ts`) and a sibling
-  `link/`. When that happens, only the `package.json` `imports` aliases move;
-  source `#` imports should not need rewriting.
+- `assemble/` contains the assembler code: parse, encode, layout orchestration,
+  and instruction registry. It is one layer of packages, not nested deeper,
+  so it can become a sibling to a future `link/` package without restructuring.
+- `elf.ts`, `layout.ts`, `relocation.ts`, and `utils/` stay at the root level
+  because they are format-neutral tools that both the assembler and the future
+  linker will share. Moving them later would be more disruptive.
+- The root `index.ts` re-exports `assemble` from `#assemble`, so the public API
+  (`import { assemble } from 'risc-v-asm'`) is unchanged.
 
 ---
 
@@ -276,7 +280,7 @@ const summarizeLayout = async (
 ): Promise<LayoutSummary>;
 ```
 
-`parse` (in `parse/index.ts`) walks source once and emits fully **placed**
+`parse` (in `assemble/parse/index.ts`) walks source once and emits fully **placed**
 statements: it owns section cursors, alignment padding, and duplicate-label
 checks. Every statement carries `labels`, `source`, `section`, `address`,
 `size`, `relocations`, `alignment`, and `compressed` plus its kind-specific
@@ -296,7 +300,7 @@ The summary is object-format agnostic: it carries only source-level facts
 (`flags`/`sectionType` strings from `.section`, not ELF numeric codes). `elf.ts`
 derives `sh_type`/`sh_flags` from those strings and section names.
 
-### Pass 2 — encoding (`#encode`)
+### Pass 2 — encoding (`#assemble/encode`)
 
 ```ts
 export async function* encode(
@@ -308,12 +312,12 @@ export async function* encode(
 type SectionChunk = Readonly<{ section: string; bytes: Uint8Array }>;
 ```
 
-`encode` is a named export of the `#encode` package (import it as
-`import { encode } from '#encode';`).
+`encode` is a named export of the `#assemble/encode` package (import it as
+`import { encode } from '#assemble/encode';`).
 
 - Consumes a fresh `parse` stream; addresses, sizes, selected signatures,
   zero-substituted operands, and relocations all come from parsing.
-- `resolveOperands` in `encode/operands.ts` only resolves encoder arguments.
+- `resolveOperands` in `assemble/encode/operands.ts` only resolves encoder arguments.
 - Every chunk is tagged with the section it belongs to, so the writer routes
   bytes by section regardless of stream order. This also means instructions that
   land in a non-`.text` section are emitted into that section, not `.text`.
@@ -402,7 +406,7 @@ const collectEncode = async (
 ## 6. Instruction metadata source of truth
 
 `INSTRUCTION_MAP` (`ReadonlyMap<string, InstructionEntry>` exported from
-`#instructions`) is the **sole authoritative registry** of mnemonic→encoding
+`#assemble/instructions`) is the **sole authoritative registry** of mnemonic→encoding
 metadata. It is one large `new Map([...])` expression.
 
 ### Entry shape
@@ -526,7 +530,7 @@ private-sibling import restrictions dynamically.
 
 ### Parser
 
-`parse` (`parse/index.ts`) is a streaming async generator:
+`parse` (`assemble/parse/index.ts`) is a streaming async generator:
 
 ```ts
 const parse = async function* (
@@ -540,7 +544,7 @@ It handles comments, labels, `;` separators, backslash continuations, operand
 splitting, section cursors, and alignment padding. It yields a final zero-size
 statement when labels are pending at EOF.
 
-`parseInstruction` (`parse/instructions.ts`):
+`parseInstruction` (`assemble/parse/instructions.ts`):
 
 ```ts
 const parseInstruction = (
@@ -557,7 +561,7 @@ const parseInstruction = (
 - Selects a registry signature by operand count and source shape.
 - Parses `%hi`/`%lo`/`%pcrel_hi`/`%pcrel_lo` operators.
 
-`parse/placement.ts` selects the signature and computes instruction size,
+`assemble/parse/placement.ts` selects the signature and computes instruction size,
 references, relocations, and zero-substituted operands. Placement needs only the
 statement and cursor, never a symbol value.
 
@@ -743,8 +747,8 @@ explicit relaxation, CSR-checking, and big-endian requests.
 ### Documentation
 
 - JSDoc header on every production helper, including local named functions.
-  Exception: the large encoder families in `instructions/canonical.ts`,
-  `instructions/pseudo.ts`, and `instructions/formats.ts`.
+  Exception: the large encoder families in `assemble/instructions/canonical.ts`,
+  `assemble/instructions/pseudo.ts`, and `assemble/instructions/formats.ts`.
 - Brief comments for nontrivial regexes.
 - No comments that restate the obvious.
 - Keep this file and `README.md` in sync with behavior changes.
@@ -830,10 +834,10 @@ npm run build
 {
   "imports": {
     "#index": { "@risc-v-asm/source": "./src/index.ts" },
-    "#assemble": { "@risc-v-asm/source": "./src/assemble.ts" },
-    "#encode": { "@risc-v-asm/source": "./src/encode/index.ts" },
-    "#parse": { "@risc-v-asm/source": "./src/parse/index.ts" },
-    "#instructions": { "@risc-v-asm/source": "./src/instructions/index.ts" },
+    "#assemble": { "@risc-v-asm/source": "./src/assemble/index.ts" },
+    "#assemble/encode": { "@risc-v-asm/source": "./src/assemble/encode/index.ts" },
+    "#assemble/parse": { "@risc-v-asm/source": "./src/assemble/parse/index.ts" },
+    "#assemble/instructions": { "@risc-v-asm/source": "./src/assemble/instructions/index.ts" },
     "#package.json": { "@risc-v-asm/source": "./package.json", "default": "./package.json" },
     "#*": { "@risc-v-asm/source": "./src/*.ts" }
   }

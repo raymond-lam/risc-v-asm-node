@@ -18,10 +18,10 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import test from 'node:test';
 
-import { INSTRUCTION_MAP } from '#instructions';
-import { resolveOperands } from '#encode/operands';
-import * as canonical from '#instructions/canonical';
-import * as pseudo from '#instructions/pseudo';
+import { INSTRUCTION_MAP } from '#assemble/instructions';
+import { resolveOperands } from '#assemble/encode/operands';
+import * as canonical from '#assemble/instructions/canonical';
+import * as pseudo from '#assemble/instructions/pseudo';
 
 const registry = INSTRUCTION_MAP;
 const canonicalEncoders = canonical as unknown as Record<string, unknown>;

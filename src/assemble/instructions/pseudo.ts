@@ -106,7 +106,7 @@ import {
   encodeVwadduVx,
   encodeVmsltVx,
   encodeVmsltuVx,
-} from '#instructions/canonical';
+} from '#assemble/instructions/canonical';
 
 /** Concatenate multiple instruction encodings into a single Uint8Array. */
 const concat = (...instructions: Uint8Array[]): Uint8Array => {

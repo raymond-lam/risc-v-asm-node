@@ -18,12 +18,16 @@ const importShapePatterns = [
 ];
 
 // A directory containing index.ts is a package. Its other modules are private
-// outside that package; utils is deliberately exempt from this boundary rule.
+// outside that package; utils is exempt, and assemble's children share its
+// top-level modules. Root files are restricted separately below.
 const sourceRoot = fileURLToPath(new URL('./src', import.meta.url));
 const packageRoots = readdirSync(sourceRoot, { recursive: true, withFileTypes: true })
   .filter((entry) => entry.isFile() && entry.name === 'index.ts')
   .map((entry) => path.relative(sourceRoot, entry.parentPath).split(path.sep).join('/'))
-  .filter((root) => root.length > 0 && root !== 'utils' && !root.startsWith('utils/'))
+  .filter(
+    (root) =>
+      root.length > 0 && root !== 'assemble' && root !== 'utils' && !root.startsWith('utils/')
+  )
   .sort();
 
 const allPackagePrivatePatterns = packageRoots.map((root) => ({
@@ -85,6 +89,24 @@ export default defineConfig({
   },
   overrides: [
     ...packageBoundaryOverrides,
+    {
+      files: ['src/*.ts'],
+      rules: {
+        'no-restricted-imports': [
+          'error',
+          {
+            patterns: [
+              ...importShapePatterns,
+              {
+                group: ['#assemble/*', '!#assemble/bin'],
+                message:
+                  'Import from the #assemble barrel; #assemble/bin is the CLI subcommand exception.',
+              },
+            ],
+          },
+        ],
+      },
+    },
     {
       files: ['src/**/*.test.ts', 'testing/**/*.ts'],
       rules: {
