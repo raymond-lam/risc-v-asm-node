@@ -15,3 +15,5 @@
  */
 
 export { assemble } from '#assemble';
+export { link } from '#link';
+export type { LinkOptions } from '#link';

@@ -14,8 +14,20 @@
  * limitations under the License.
  */
 
-// Neutral relocation metadata (RISC-V psABI constants + RelocationSpec).
+// Neutral relocation metadata (RISC-V psABI constants + relocation models).
 // Imported by both #instructions and #parse; depends on nothing.
+
+/** A relocation entry decoded from an ET_REL input object. */
+export type InputRelocation = Readonly<{
+  /** Byte offset within the section. */
+  offset: bigint;
+  /** R_RISCV_* relocation type. */
+  type: number;
+  /** Index into the object's symbol table. */
+  symbolIndex: number;
+  /** Addend. */
+  addend: bigint;
+}>;
 
 /** Absolute 32-bit relocation for data directives. */
 export const R_RISCV_32 = 1;

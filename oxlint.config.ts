@@ -48,6 +48,19 @@ const packageBoundaryOverrides = packageRoots.map((root) => ({
   },
 }));
 
+// `link` is a package whose own modules are the public pipeline stages: index,
+// source, resolve, placement, relocate and the elf/script subpackages import
+// each other directly. External importers still see only the #link barrel via
+// the src/*.ts override below.
+const linkInternalsOverride = {
+  files: ['src/link/**/*.ts'],
+  rules: {
+    'no-restricted-imports': restrictedImports(
+      allPackagePrivatePatterns.filter((pattern) => !pattern.group[0]?.startsWith('#link/'))
+    ),
+  },
+};
+
 export default defineConfig({
   plugins: ['typescript', 'import'],
   categories: {
@@ -70,9 +83,9 @@ export default defineConfig({
     'no-bitwise': 'off',
     complexity: ['error', 15],
     'no-restricted-imports': restrictedImports(),
-    // One export style everywhere: inline named exports at the declaration.
-    // Barrels (`index.ts`) re-export by name. `export default` is banned.
-    'import/no-default-export': 'error',
+    // Default exports are permitted (matching ya-risc-v); single-value modules
+    // may export their main declaration as default. Public entry points keep
+    // named exports so consumers import { assemble } / { link }.
     'typescript/no-explicit-any': 'error',
     'typescript/ban-ts-comment': 'error',
     'typescript/ban-types': 'error',
@@ -89,6 +102,7 @@ export default defineConfig({
   },
   overrides: [
     ...packageBoundaryOverrides,
+    linkInternalsOverride,
     {
       files: ['src/*.ts'],
       rules: {
@@ -101,6 +115,19 @@ export default defineConfig({
                 group: ['#assemble/*', '!#assemble/bin'],
                 message:
                   'Import from the #assemble barrel; #assemble/bin is the CLI subcommand exception.',
+              },
+              {
+                group: [
+                  '#link/*',
+                  '!#link/bin',
+                  // Internal pipeline stages import each other directly; only
+                  // the public API must go through the #link barrel.
+                  '!#link/resolve-symbols',
+                  '!#link/placement',
+                  '!#link/relocate',
+                  '!#link/source',
+                ],
+                message: 'Import from the #link barrel; #link/bin is the CLI subcommand exception.',
               },
             ],
           },

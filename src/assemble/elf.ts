@@ -26,28 +26,41 @@ import {
   sectionDefaultFlags,
   sectionIsNoBits,
 } from '#assemble/layout';
+import {
+  ELF64_EHDR_SIZE,
+  ELF64_RELA_ENTSIZE,
+  ELF64_SHDR_SIZE,
+  ELF64_SYMTAB_ENTSIZE,
+  EM_RISCV,
+  ET_REL,
+  EV_CURRENT,
+  SHF_ALLOC,
+  SHF_EXECINSTR,
+  SHF_WRITE,
+  SHN_ABS,
+  SHN_UNDEF,
+  SHT_NOBITS,
+  SHT_NULL,
+  SHT_PROGBITS,
+  SHT_RELA,
+  SHT_RISCV_ATTRIBUTES,
+  SHT_STRTAB,
+  SHT_SYMTAB,
+  STB_GLOBAL,
+  STB_LOCAL,
+  STT_NOTYPE,
+  buildStringTable,
+  elfIdent,
+  sectionHeader,
+  symEntry,
+} from '#elf';
 import { bytes16, bytes32, bytes64 } from '#utils/bytes';
 
 // ---------------------------------------------------------------------------
 // ELF constants
 // ---------------------------------------------------------------------------
 
-const EI_NIDENT = 16;
-const ELFCLASS64 = 2;
-const ELFDATA2LSB = 1;
-const EV_CURRENT = 1;
-
-const ET_REL = 1;
-const EM_RISCV = 243;
 const EF_RISCV_RVC = 0x1;
-
-const SHT_PROGBITS = 1;
-const SHT_SYMTAB = 2;
-const SHT_STRTAB = 3;
-const SHT_RELA = 4;
-const SHT_NULL = 0;
-const SHT_NOBITS = 8;
-const SHT_RISCV_ATTRIBUTES = 0x7000_0003;
 
 // RISC-V attribute tags (A-format).
 const TAG_FILE = 0x1;
@@ -56,22 +69,6 @@ const TAG_RISCV_ARCH = 0x5;
 
 // Tag_RISCV_stack_align defaults to 16 for RV32I/RV64I; 4 applies only to RV32E.
 const RISCV_STACK_ALIGN = 16;
-
-const SHF_WRITE = 0x1;
-const SHF_ALLOC = 0x2;
-const SHF_EXECINSTR = 0x4;
-
-const SHN_UNDEF = 0;
-const SHN_ABS = 0xfff1;
-
-const STT_NOTYPE = 0;
-const STB_LOCAL = 0;
-const STB_GLOBAL = 1;
-
-const ELF64_EHDR_SIZE = 64;
-const ELF64_SHDR_SIZE = 64;
-const ELF64_SYMTAB_ENTSIZE = 24;
-const ELF64_RELA_ENTSIZE = 24;
 
 // Section index constants for content sections (fixed positions).
 const SEC_TEXT = 1;
@@ -89,20 +86,6 @@ const SEC_TEXT = 1;
 const bytes64Signed = (value: number): Uint8Array => {
   const u64 = value >= 0 ? value : value + 0x1_0000_0000_0000_0000;
   return bytes64(u64);
-};
-
-/** Leading identification bytes for ELF. */
-const elfIdent = (): Uint8Array => {
-  const buf = new Uint8Array(EI_NIDENT);
-  buf[0] = 0x7f;
-  buf[1] = 0x45; // 'E'
-  buf[2] = 0x4c; // 'L'
-  buf[3] = 0x46; // 'F'
-  buf[4] = ELFCLASS64;
-  buf[5] = ELFDATA2LSB;
-  buf[6] = EV_CURRENT;
-  buf[7] = 0; // EI_OSABI
-  return buf;
 };
 
 /**
@@ -134,55 +117,6 @@ const elfHeader = (shoff: number, shstrndx: number, flags: number, shnum: number
 };
 
 /**
- * Build a 64-byte section header.
- */
-const sectionHeader = (
-  name: number,
-  type: number,
-  flags: number,
-  addr: number,
-  offset: number,
-  size: number,
-  link: number,
-  info: number,
-  addralign: number,
-  entsize: number
-): Uint8Array => {
-  const buf = new Uint8Array(ELF64_SHDR_SIZE);
-  buf.set(bytes32(name), 0);
-  buf.set(bytes32(type), 4);
-  buf.set(bytes64(flags), 8);
-  buf.set(bytes64(addr), 16);
-  buf.set(bytes64(offset), 24);
-  buf.set(bytes64(size), 32);
-  buf.set(bytes32(link), 40);
-  buf.set(bytes32(info), 44);
-  buf.set(bytes64(addralign), 48);
-  buf.set(bytes64(entsize), 56);
-  return buf;
-};
-
-/**
- * Serialize one Elf64_Sym (24 bytes).
- */
-const symEntry = (
-  stName: number,
-  stValue: number,
-  stSize: number,
-  stInfo: number,
-  stShndx: number
-): Uint8Array => {
-  const buf = new Uint8Array(ELF64_SYMTAB_ENTSIZE);
-  buf.set(bytes32(stName), 0);
-  buf[4] = stInfo & 0xff;
-  buf[5] = 0;
-  buf.set(bytes16(stShndx), 6);
-  buf.set(bytes64(stValue), 8);
-  buf.set(bytes64(stSize), 16);
-  return buf;
-};
-
-/**
  * Serialize one Elf64_Rela (24 bytes).
  */
 const relaEntry = (rOffset: number, rInfo: number, rAddend: number): Uint8Array => {
@@ -191,42 +125,6 @@ const relaEntry = (rOffset: number, rInfo: number, rAddend: number): Uint8Array 
   buf.set(bytes64(rInfo), 8);
   buf.set(bytes64Signed(rAddend), 16);
   return buf;
-};
-
-/**
- * Build a string table from a list of names.
- */
-const buildStrTable = (
-  names: readonly string[]
-): { table: Uint8Array; offsets: Map<string, number> } => {
-  const offsets = new Map<string, number>();
-  const encoder = new TextEncoder();
-  const chunks: Uint8Array[] = [];
-  chunks.push(new Uint8Array(1));
-  offsets.set('', 0);
-  for (const name of names) {
-    const offset = chunks.reduce((sum, c) => sum + c.length, 0);
-    offsets.set(name, offset);
-    chunks.push(encoder.encode(name));
-    chunks.push(new Uint8Array(1));
-  }
-  const total = chunks.reduce((sum, c) => sum + c.length, 0);
-  const table = new Uint8Array(total);
-  let pos = 0;
-  for (const chunk of chunks) {
-    table.set(chunk, pos);
-    pos += chunk.length;
-  }
-  return { table, offsets };
-};
-
-/**
- * Build the section string table with all section names.
- */
-const buildShstrtab = (
-  sectionNames: readonly string[]
-): { table: Uint8Array; offsets: Map<string, number> } => {
-  return buildStrTable(sectionNames);
 };
 
 // ---------------------------------------------------------------------------
@@ -356,7 +254,16 @@ const buildSymtabBuffer = (
     const nameOff = strOffsets.get(e.name) ?? 0;
     const binding = e.isGlobal ? STB_GLOBAL : STB_LOCAL;
     const info = (binding << 4) | STT_NOTYPE;
-    buf.set(symEntry(nameOff, e.value, 0, info, e.shndx), i * ELF64_SYMTAB_ENTSIZE);
+    buf.set(
+      symEntry({
+        nameOffset: nameOff,
+        value: BigInt(e.value),
+        size: 0n,
+        info,
+        shndx: e.shndx,
+      }),
+      i * ELF64_SYMTAB_ENTSIZE
+    );
   }
   return buf;
 };
@@ -657,18 +564,18 @@ const buildSectionHeaders = (
     const e = entries[i]!;
     const nameOff = shstrOffsets.get(e.name) ?? 0;
     buf.set(
-      sectionHeader(
-        nameOff,
-        e.type,
-        e.flags,
-        0,
-        e.offset,
-        e.size,
-        e.link,
-        e.info,
-        e.addralign,
-        e.entsize
-      ),
+      sectionHeader({
+        nameOffset: nameOff,
+        type: e.type,
+        flags: BigInt(e.flags),
+        addr: 0n,
+        offset: BigInt(e.offset),
+        size: BigInt(e.size),
+        link: e.link,
+        info: e.info,
+        addralign: BigInt(e.addralign),
+        entsize: BigInt(e.entsize),
+      }),
       i * ELF64_SHDR_SIZE
     );
   }
@@ -735,7 +642,7 @@ export const computeElfParts = (summary: LayoutSummary, marchAttr?: boolean): El
   ];
 
   // Collect all section names for .shstrtab.
-  // (buildStrTable implicitly adds the leading null byte for the empty name.)
+  // (buildStringTable implicitly adds the leading null byte for the empty name.)
   const allNames = new Set<string>(contentNames);
   for (const name of contentNames) {
     if ((sections.get(name)?.relocations.length ?? 0) > 0) allNames.add(relaSectionName(name));
@@ -745,7 +652,7 @@ export const computeElfParts = (summary: LayoutSummary, marchAttr?: boolean): El
   allNames.add('.shstrtab');
   if (emitAttributes) allNames.add('.riscv.attributes');
 
-  const shstrResult = buildShstrtab([...allNames].sort());
+  const shstrResult = buildStringTable([...allNames].sort());
   const shstrData = shstrResult.table;
   const shstrOffsets = shstrResult.offsets;
 
@@ -773,7 +680,7 @@ export const computeElfParts = (summary: LayoutSummary, marchAttr?: boolean): El
 
   // Build .strtab.
   const strNames = symEntries.map((e) => e.name);
-  const strResult = buildStrTable(strNames);
+  const strResult = buildStringTable(strNames);
   const strData = strResult.table;
   const strOffsets = strResult.offsets;
 

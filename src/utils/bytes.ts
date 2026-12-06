@@ -71,6 +71,37 @@ export const bytes64 = (value: number): Uint8Array => {
 };
 
 /**
+ * Convert a byte count to a JavaScript buffer size.
+ *
+ * @param value - Byte count.
+ * @param description - Context used in the error message.
+ * @returns The value as a number suitable for a buffer length or index.
+ * @throws RangeError when the value cannot be represented exactly as a buffer size.
+ */
+export const toBufferSize = (value: bigint, description: string): number => {
+  const size = Number(value);
+  if (size < 0 || !Number.isInteger(size) || BigInt(size) !== value) {
+    throw new RangeError(`${description} exceeds buffer size limits`);
+  }
+  return size;
+};
+
+/**
+ * Serialize a full 64-bit integer into a little-endian byte sequence.
+ *
+ * @param value - Integer to serialize; negative values use two's complement.
+ * @returns An eight-byte little-endian `Uint8Array`.
+ */
+export const bytes64BigInt = (value: bigint): Uint8Array => {
+  const bits = BigInt.asUintN(64, value);
+  const bytes = new Uint8Array(8);
+  for (let index = 0; index < 8; index += 1) {
+    bytes[index] = Number((bits >> BigInt(index * 8)) & 0xffn);
+  }
+  return bytes;
+};
+
+/**
  * Write an integer into a buffer in little-endian byte order.
  *
  * @param target - Destination buffer.
@@ -90,3 +121,52 @@ export const writeInteger = (
     target[offset + index] = Number((bits >> BigInt(index * 8)) & 0xffn);
   }
 };
+
+/**
+ * Read an unsigned 16-bit little-endian value.
+ *
+ * @param bytes - Source bytes.
+ * @param offset - Offset of the first byte.
+ * @returns The decoded value.
+ */
+export const readUint16 = (bytes: Uint8Array, offset: number): number =>
+  (bytes[offset] ?? 0) | ((bytes[offset + 1] ?? 0) << 8);
+
+/**
+ * Read an unsigned 32-bit little-endian value.
+ *
+ * @param bytes - Source bytes.
+ * @param offset - Offset of the first byte.
+ * @returns The decoded value.
+ */
+export const readUint32 = (bytes: Uint8Array, offset: number): number =>
+  ((bytes[offset] ?? 0) |
+    ((bytes[offset + 1] ?? 0) << 8) |
+    ((bytes[offset + 2] ?? 0) << 16) |
+    ((bytes[offset + 3] ?? 0) << 24)) >>>
+  0;
+
+/**
+ * Read an unsigned 64-bit little-endian value without losing integer precision.
+ *
+ * @param bytes - Source bytes.
+ * @param offset - Offset of the first byte.
+ * @returns The decoded value.
+ */
+export const readUint64 = (bytes: Uint8Array, offset: number): bigint => {
+  let value = 0n;
+  for (let index = offset + 7; index >= offset; index -= 1) {
+    value = (value << 8n) | BigInt(bytes[index] ?? 0);
+  }
+  return value;
+};
+
+/**
+ * Read a signed 64-bit little-endian two's-complement value.
+ *
+ * @param bytes - Source bytes.
+ * @param offset - Offset of the first byte.
+ * @returns The decoded value.
+ */
+export const readInt64 = (bytes: Uint8Array, offset: number): bigint =>
+  BigInt.asIntN(64, readUint64(bytes, offset));

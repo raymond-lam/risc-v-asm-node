@@ -1,15 +1,19 @@
 # risc-v-asm
 
-An ESM-only TypeScript library and command-line assembler for RISC-V (RV64).
-It resolves labels, expands pseudo-instructions, emits per-section relocations,
-and writes **ELF64 ET_REL** object files. The instruction table covers **975
-mnemonics** across I, M, A, F, D, Q, Zfh, Zfa, Zfhmin, C, Zba, Zbb, Zbc, Zbkb,
-Zbkx, Zbs, Zabha, Zacas, Zicsr, Zifencei, Zcb, Zcmp, Zcmop, Zcmt, Zicond, Zimop,
-Zicbo, Zicfiss, Zawrs, Zalasr, Zk*, Zv* (vector), H, and V.
+An ESM-only TypeScript library and command-line assembler and static linker for
+RISC-V (RV64). The assembler resolves labels, expands pseudo-instructions, emits
+per-section relocations, and writes **ELF64 ET_REL** object files. The linker
+combines those objects, resolves symbols, applies relocations, and writes static
+**ELF64 ET_EXEC** executables.
 
-**This is a focused object-file assembler.** There is no linker relaxation, no
-shared-library/executable output, no debug information, no general expression
-evaluation, and no CSR privilege/accessibility checking.
+The instruction table covers **975 mnemonics** across I, M, A, F, D, Q, Zfh, Zfa,
+Zfhmin, C, Zba, Zbb, Zbc, Zbkb, Zbkx, Zbs, Zabha, Zacas, Zicsr, Zifencei, Zcb,
+Zcmp, Zcmop, Zcmt, Zicond, Zimop, Zicbo, Zicfiss, Zawrs, Zalasr, Zk*, Zv*
+(vector), H, and V.
+
+The tools intentionally omit linker relaxation, dynamic linking, shared-library
+output, debug information, general expression evaluation, and CSR
+privilege/accessibility checking.
 
 ---
 
@@ -30,7 +34,7 @@ a global install).
 
 ---
 
-## CLI reference
+## Assembler CLI
 
 ### Synopsis
 
@@ -119,6 +123,88 @@ risc-v-asm as -mno-relax -march=rv64im --defsym=base=0x200 -o program.o program.
 
 ---
 
+## Linker CLI
+
+### Synopsis
+
+```sh
+risc-v-asm ld [options] file...
+```
+
+The linker accepts ELF64 ET_REL object files and writes a static ELF64 ET_EXEC
+executable. At least one input file is required; the linker CLI does not read
+objects from stdin. `-o -` writes the executable to stdout.
+
+### Options
+
+| Option                    | Description                                     | Default    |
+| ------------------------- | ----------------------------------------------- | ---------- |
+| `-o, --output <file>`     | Output file; `-o -` writes stdout               | `a.out`    |
+| `-e, --entry <symbol>`    | Entry-point symbol                              | `_start`   |
+| `-Ttext <address>`        | Base address for conventional `.text` placement | `0x10000`  |
+| `-Tdata <address>`        | Base address for conventional `.data` placement | sequential |
+| `-T, --script <file>`     | Read placement rules from a linker script       | —          |
+| `--defsym <symbol=value>` | Define an absolute symbol (repeatable)          | —          |
+| `--allow-undefined`       | Permit unresolved symbols                       | off        |
+| `--no-undefined`          | Reject unresolved symbols (no-op default)       | on         |
+| `--target-help`           | Print RISC-V linker options and exit            | —          |
+| `--version`               | Print version and exit                          | —          |
+| `--help`                  | Print help and exit                             | —          |
+
+Addresses and `defsym` values are nonnegative unsigned 64-bit integers. Decimal
+and JavaScript `BigInt`-compatible base prefixes such as `0x` are accepted.
+
+### Linker scripts
+
+The supported GNU-ld-compatible subset includes:
+
+- `ENTRY(symbol)` to set the default entry symbol.
+- `MEMORY` regions with permission letters, `ORIGIN`, and `LENGTH`.
+- `SECTIONS` output definitions with `* (pattern)` input-section selectors.
+- Exact, `*`, and `?` section-name patterns.
+- Explicit output addresses, `(NOLOAD)`, and `>REGION` assignments.
+- Decimal or hexadecimal numbers with optional binary `K`, `M`, or `G` suffixes.
+- `//` and `/* ... */` comments.
+
+For example:
+
+```ld
+ENTRY(_start)
+
+MEMORY {
+  ROM (rx) : ORIGIN = 0x10000, LENGTH = 64K
+  RAM (rw) : ORIGIN = 0x20000, LENGTH = 64K
+}
+
+SECTIONS {
+  .text : { *(.text) *(.text.*) } >ROM
+  .rodata : { *(.rodata) *(.rodata.*) } >ROM
+  .data : { *(.data) } >RAM
+  .bss (NOLOAD) : { *(.bss) } >RAM
+}
+```
+
+This is deliberately not a complete GNU linker-script implementation. It does
+not support file-specific selectors such as `foo.o(.text)`, `KEEP`, `SORT`,
+`ALIGN`, `PROVIDE`, location-counter arithmetic, or general expressions.
+Unmatched input sections are appended as orphans using conventional placement.
+
+### Examples
+
+```sh
+# Assemble and link a static executable
+risc-v-asm as -mno-relax -o program.o program.s
+risc-v-asm ld -o program program.o
+
+# Select addresses and allow unresolved symbols
+risc-v-asm ld -Ttext 0x10000 -Tdata 0x20000 --allow-undefined -o program program.o
+
+# Use a linker script
+risc-v-asm ld -T program.ld -o program program.o
+```
+
+---
+
 ## Source syntax
 
 ### Comments
@@ -152,10 +238,12 @@ resolution. Unresolved references become relocations.
 - `.rodata` — read-only data.
 - `.bss` — zero-initialized writable data (`SHT_NOBITS`; occupies no file
   space).
-- `.section <name>[, "flags"[, @type]]` — switch to **any** named section. The
-  optional flag/type fields are accepted but ignored; ELF type and flags are
-  derived from the name (`.bss` → NOBITS, `.text` → AX, `.data`/`.bss` → WA,
-  anything else → A).
+- `.section <name>[, "flags"[, @type]]` — switch to **any** named section.
+  Optional flags and type drive ELF metadata: `a`/`w`/`x` map to
+  `SHF_ALLOC`/`SHF_WRITE`/`SHF_EXECINSTR`, and `@nobits` produces `SHT_NOBITS`.
+  Unspecified attributes fall back to the name (`.bss` → NOBITS, `.text` → AX,
+  `.data`/`.bss` → WA, anything else → A). Re-declarations may add attributes
+  but conflicting non-empty flags or types are errors.
 
 `.text` is always emitted; other sections are emitted only when the source
 enters them, defaulting to 8-byte alignment.
@@ -296,7 +384,7 @@ Relocation types used: `R_RISCV_32`, `R_RISCV_64`, `R_RISCV_BRANCH`,
 - General expression evaluation (only direct symbol references and
   `symbol±constant`).
 - Symbol assignment (`name = expr`) is rejected.
-- Debug information, PIC/shared-library/executable output, big-endian output.
+- Debug information, PIC/shared-library output, dynamic linking, big-endian output.
 - RV32-only encodings.
 - CSR privilege/read-only/accessibility checking.
 
@@ -304,7 +392,9 @@ Relocation types used: `R_RISCV_32`, `R_RISCV_64`, `R_RISCV_BRANCH`,
 
 ## Library API
 
-The package root exports exactly one item:
+The package root exports `assemble`, `link`, and the `LinkOptions` type.
+
+### `assemble()`
 
 ```ts
 import { assemble } from 'risc-v-asm';
@@ -388,6 +478,59 @@ operator/format mismatches, and address overflow all fail during iteration.
 - `.data` and `.rodata` bytes are buffered until all instructions are emitted.
 - Relocation records and symbol/string tables are proportional to symbol
   count.
+
+### `link()`
+
+```ts
+import { link } from 'risc-v-asm';
+import type { LinkOptions } from 'risc-v-asm';
+
+async function* link(
+  input: readonly (string | Uint8Array)[],
+  options?: LinkOptions
+): AsyncGenerator<Uint8Array>;
+```
+
+`link` is a direct async generator. Its array may mix object-file paths and
+complete in-memory ET_REL objects. Singleton non-array inputs and empty arrays
+are rejected when iteration starts. The library never reads stdin.
+
+Path inputs are decoded through random-access positional reads on a file handle
+that remains open throughout decoding. In-memory inputs may be subarray views;
+retained section bytes are independently copied. All 64-bit ELF addresses,
+sizes, offsets, symbol values, and relocation addends use `bigint`.
+
+| Option           | Type                          | Default    | Description                                      |
+| ---------------- | ----------------------------- | ---------- | ------------------------------------------------ |
+| `entry`          | `string`                      | `_start`   | Entry symbol; script `ENTRY` changes the default |
+| `textStart`      | `bigint`                      | `0x10000n` | Conventional `.text` base address                |
+| `dataStart`      | `bigint`                      | sequential | Conventional `.data` base address                |
+| `defsym`         | `ReadonlyMap<string, bigint>` | empty      | Additional absolute strong global definitions    |
+| `script`         | `string`                      | absent     | Linker-script **text**, not a path               |
+| `allowUndefined` | `boolean`                     | `false`    | Permit unresolved symbols                        |
+
+The linker decodes each ET_REL input independently rather than consuming the
+assembler's internal layout structures. It merges and places sections, resolves
+strong/weak/absolute symbols, applies the supported `R_RISCV_*` relocations, and
+writes an ET_EXEC image with RX/RW `PT_LOAD` segments and a non-executable
+`PT_GNU_STACK` declaration. Relocations into NOBITS outputs are rejected rather
+than silently discarded.
+
+```ts
+import { readFile, writeFile } from 'node:fs/promises';
+import { link } from 'risc-v-asm';
+
+const object = await readFile('program.o');
+const chunks: Uint8Array[] = [];
+for await (const chunk of link([object], { textStart: 0x10000n })) {
+  chunks.push(chunk);
+}
+await writeFile('program', Buffer.concat(chunks));
+```
+
+The same linker-script subset and limitations documented for the CLI apply to
+`options.script`. The CLI owns script-file reading and string-to-`bigint`
+conversion; the library accepts structured maps, addresses, and script text.
 
 ---
 
