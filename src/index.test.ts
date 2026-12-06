@@ -20,8 +20,8 @@ import test from 'node:test';
 import * as publicApi from '#index';
 import { collectBytes } from '#testing/stream';
 
-test('public barrel exposes exactly the assemble function', async () => {
-  assert.deepEqual(Object.keys(publicApi), ['assemble']);
+test('public barrel exposes assemble and link functions', async () => {
+  assert.deepEqual(Object.keys(publicApi).sort(), ['assemble', 'link']);
   const output = publicApi.assemble('nop');
   assert.strictEqual(typeof output.next, 'function');
   const buf = await collectBytes(output);

@@ -17,7 +17,16 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 
-import { bytes16, bytes32, writeInteger } from '#utils/bytes';
+import {
+  bytes16,
+  bytes32,
+  bytes64BigInt,
+  readInt64,
+  readUint16,
+  readUint32,
+  readUint64,
+  writeInteger,
+} from '#utils/bytes';
 
 test('bytes32 serializes 32-bit values little-endian', () => {
   assert.deepEqual(bytes32(0x1234_5678), Uint8Array.from([0x78, 0x56, 0x34, 0x12]));
@@ -37,6 +46,14 @@ test('bytes16 uses only the low 16 bits', () => {
   assert.deepEqual(bytes16(0x1234_abcd), Uint8Array.from([0xcd, 0xab]));
 });
 
+test('bytes64BigInt serializes full 64-bit values', () => {
+  assert.deepEqual(
+    bytes64BigInt(0x0102_0304_0506_0708n),
+    Uint8Array.from([0x08, 0x07, 0x06, 0x05, 0x04, 0x03, 0x02, 0x01])
+  );
+  assert.deepEqual(bytes64BigInt(-1n), new Uint8Array(8).fill(0xff));
+});
+
 test("writeInteger stores each width little-endian, two's complement for negatives", () => {
   const target = new Uint8Array(8);
 
@@ -53,4 +70,25 @@ test("writeInteger stores each width little-endian, two's complement for negativ
   // -2 in one byte is 0xfe.
   writeInteger(target, 5, -2n, 1);
   assert.strictEqual(target[5], 0xfe);
+});
+
+test('readUint16 and readUint32 decode little-endian values at offsets', () => {
+  const bytes = Uint8Array.from([0xff, 0xcd, 0xab, 0x78, 0x56, 0x34, 0x12]);
+  assert.equal(readUint16(bytes, 1), 0xabcd);
+  assert.equal(readUint32(bytes, 3), 0x1234_5678);
+  assert.equal(readUint32(Uint8Array.from([0xff, 0xff, 0xff, 0xff]), 0), 0xffff_ffff);
+});
+
+test('readUint64 decodes full 64-bit values without precision loss', () => {
+  const bytes = Uint8Array.from([0xff, 0x08, 0x07, 0x06, 0x05, 0x04, 0x03, 0x02, 0x01]);
+  assert.equal(readUint64(bytes, 1), 0x0102_0304_0506_0708n);
+  assert.equal(readUint64(new Uint8Array(8).fill(0xff), 0), 0xffff_ffff_ffff_ffffn);
+});
+
+test("readInt64 decodes signed two's-complement values", () => {
+  assert.equal(readInt64(new Uint8Array(8).fill(0xff), 0), -1n);
+  assert.equal(
+    readInt64(Uint8Array.from([0x08, 0x07, 0x06, 0x05, 0x04, 0x03, 0x02, 0x01]), 0),
+    0x0102_0304_0506_0708n
+  );
 });

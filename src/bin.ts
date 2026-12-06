@@ -6,6 +6,7 @@
 
 import { Command, CommanderError } from 'commander';
 import { createAsCommand } from '#assemble/bin';
+import { createLdCommand } from '#link/bin';
 
 /**
  * Normalize supported GNU-style one-dash and joined options to long options.
@@ -18,7 +19,7 @@ const normalizeArguments = (argv: readonly string[]): string[] =>
     if (index < 2) return [arg];
     if (arg === '-version') return ['--version'];
     // One-dash long option: -mno-relax → --mno-relax, -march=VALUE → --march=VALUE
-    if (/^-[a-z][a-z0-9_=\-]+$/.test(arg)) return [`--${arg.slice(1)}`];
+    if (/^-[A-Za-z][A-Za-z0-9_=\-]+$/.test(arg)) return [`--${arg.slice(1)}`];
     // Joined short option + value: -oFILE → -o FILE
     if (/^-[^-].+$/.test(arg)) return [arg.slice(0, 2), arg.slice(2)];
     return [arg];
@@ -31,9 +32,10 @@ const normalizeArguments = (argv: readonly string[]): string[] =>
  */
 const createProgram = (): Command => {
   const program = new Command();
-  program.name('risc-v-asm').description('Assemble RISC-V assembly into ELF64 object files.');
+  program.name('risc-v-asm').description('RISC-V assembler and linker for ELF64 object files.');
 
   program.addCommand(createAsCommand());
+  program.addCommand(createLdCommand());
   return program;
 };
 

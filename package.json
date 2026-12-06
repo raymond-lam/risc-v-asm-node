@@ -1,7 +1,7 @@
 {
   "name": "risc-v-asm",
   "version": "0.0.0",
-  "description": "Lightweight RISC-V RV64I/RV64M assembler and instruction encoder for Node.js with a GNU-as-style CLI.",
+  "description": "RISC-V RV64 assembler and static linker for Node.js with GNU-as/ld-style CLIs.",
   "license": "Apache-2.0",
   "type": "module",
   "sideEffects": false,
@@ -45,6 +45,33 @@
     "#relocation": {
       "@risc-v-asm/source": "./src/relocation.ts"
     },
+    "#elf": {
+      "@risc-v-asm/source": "./src/elf.ts"
+    },
+    "#link": {
+      "@risc-v-asm/source": "./src/link/index.ts"
+    },
+    "#link/bin": {
+      "@risc-v-asm/source": "./src/link/bin.ts"
+    },
+    "#link/source": {
+      "@risc-v-asm/source": "./src/link/source.ts"
+    },
+    "#link/elf": {
+      "@risc-v-asm/source": "./src/link/elf/index.ts"
+    },
+    "#link/resolve-symbols": {
+      "@risc-v-asm/source": "./src/link/resolve-symbols.ts"
+    },
+    "#link/placement": {
+      "@risc-v-asm/source": "./src/link/placement.ts"
+    },
+    "#link/script": {
+      "@risc-v-asm/source": "./src/link/script/index.ts"
+    },
+    "#link/relocate": {
+      "@risc-v-asm/source": "./src/link/relocate.ts"
+    },
     "#utils/*": {
       "@risc-v-asm/source": "./src/utils/*.ts"
     }
@@ -78,6 +105,9 @@
     "fix": "npm run format && npm run lint:fix"
   },
   "dependencies": {
+    "@lezer/common": "^1.5.7",
+    "@lezer/generator": "^1.8.1",
+    "@lezer/lr": "^1.4.13",
     "commander": "^15.0.0"
   },
   "devDependencies": {
@@ -99,6 +129,7 @@
     "rv64i",
     "rv64im",
     "assembler",
+    "linker",
     "assembly",
     "instruction-encoder",
     "machine-code",
