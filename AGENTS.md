@@ -69,12 +69,13 @@ It is **not** a full GNU assembler. Absent by design:
 
 ## 3. Canonical validation commands
 
-| Command         | What it runs                                                                          |
-| --------------- | ------------------------------------------------------------------------------------- |
-| `npm run check` | `format:check` + `lint` + `type-check` + `test` (the full gate)                       |
-| `npm run fix`   | `format` + `lint:fix` (auto-format and fix lint)                                      |
-| `npm test`      | `tsx --conditions @risc-v-asm/source --test "src/**/*.test.ts"` (colocated node:test) |
-| `npm run build` | `rimraf dist && rolldown declaration bundle && esbuild shared JS bundles`             |
+| Command            | What it runs                                                                          |
+| ------------------ | ------------------------------------------------------------------------------------- |
+| `npm run check`    | `format:check` + `lint` + `type-check` + `test` (the full gate)                       |
+| `npm run fix`      | `format` + `lint:fix` (auto-format and fix lint)                                      |
+| `npm test`         | `tsx --conditions @risc-v-asm/source --test "src/**/*.test.ts"` (colocated node:test) |
+| `npm run coverage` | `c8` around `npm test`; writes `coverage/lcov.info` and `coverage/index.html`         |
+| `npm run build`    | `rimraf dist && rolldown declaration bundle && esbuild shared JS bundles`             |
 
 `check` breakdown:
 
@@ -88,6 +89,27 @@ It is **not** a full GNU assembler. Absent by design:
    which resolves `#` imports to source `.ts`.
 
 Tests are **colocated** at `src/**/*.test.ts`. Shared helpers live in `testing/`.
+
+CI runs it in `.github/workflows/coverage.yml` (ubuntu, Node 26 only) on pull
+requests and on pushes to `main`, uploading `coverage/lcov.info` to Coveralls and
+attaching the HTML report as a build artifact. The push trigger exists so each
+PR has a `main` baseline to diff against.
+
+`npm run coverage` is **not** part of `check` and never gates a build. It wraps
+the same `npm test` command in `c8` (V8 coverage via `NODE_V8_COVERAGE`),
+reporting `text` + `html` + `lcov` into the gitignored `coverage/` directory;
+raw V8 JSON goes to `node_modules/.cache/c8`. It uses `--all --src=src` so a
+module no test imports is reported at 0% instead of vanishing, and excludes
+`**/*.test.ts` and `testing/**`. Node's built-in `--experimental-test-coverage`
+is deliberately unused: it is still Stability 1 and its flags differ between the
+Node 24 and Node 26 CI legs.
+
+Coverage numbers are **advisory, and unreliable for
+`src/assemble/instructions/`**: each encoder is a short arrow inside one large
+`INSTRUCTION_MAP` literal, so V8 attributes the whole initializer to the module
+load. A run that assembles nothing still reports `canonical.ts` at ~99% lines
+and 100% functions. Trust line/branch coverage for `parse/`, `encode/`, `link/`,
+and the ELF writers; do not gate thresholds on the instruction registry.
 
 **Always run `npm run check` before claiming success.** Do not substitute a
 subset. Run `npm run build` when the change touches public types or entry points.
@@ -478,23 +500,6 @@ Memory footprint:
 - Relocations: **O(number of symbol references)**, 24 bytes each.
 - Symbols/strings: **O(symbol count)**.
 
-### Collecting helper
-
-`testing/encode.ts` (imported as `#testing/encode`) provides `collectEncode` for
-tests:
-
-```ts
-const collectEncode = async (
-  lines: AsyncIterable<string>,
-  symbols: ReadonlyMap<string, number>,
-  baseAddress?: number
-): Promise<{
-  readonly textBytes: Uint8Array;
-  readonly relocations: readonly RelocationSpec[];
-  readonly hasCompressed: boolean;
-}>;
-```
-
 ### CLI input/output
 
 - The assembler CLI calls public `assemble` from `#index`; it owns no
@@ -686,10 +691,11 @@ Section switches: `.text` (initial), `.data`, `.rodata`, `.bss`, and
     non-null flags or types for the same section is an error.
   - A `.rela.<section>` is emitted for every content section that carries
     relocations (e.g. `.rela.mydata`), with `sh_info` pointing at that section.
-- Every entered section other than `.text` is emitted only if the source
-  entered it, and defaults to 8-byte alignment. Any section may hold
-  instructions or data; bytes are routed by the statement's section, so an
-  instruction in `.data` lands in `.data`.
+- `.text`, `.data`, `.rodata`, and `.bss` are always emitted, empty when the
+  source never entered them; a custom `.section` name is emitted only when the
+  source enters it. Every non-`.text` section defaults to 8-byte alignment. Any
+  section may hold instructions or data; bytes are routed by the statement's
+  section, so an instruction in `.data` lands in `.data`.
 
 Data directives:
 
@@ -918,17 +924,21 @@ TypeScript, `@types/node`, rolldown and its dts plugin.
 - Tests are **colocated**: `src/**/*.test.ts`.
 - Runner: `tsx --conditions @risc-v-asm/source --test "src/**/*.test.ts"`.
 - Shared helpers:
-  - `testing/stream.ts` (`#testing/stream`): `sourceLines`, `asyncItems`,
-    `sourceStatements`, `collectBytes`.
-  - `testing/encode.ts` (`#testing/encode`): `collectEncode`.
+  - `testing/stream.ts` (`#testing/stream`): `asyncItems`, `collectBytes`.
+  - `testing/elf.ts` (`#testing/elf`): `hexBytes` plus golden ET_REL objects and
+    golden ET_EXEC executables with the source text that produces them, used by
+    the assembler, linker, and CLI integration tests.
 - **Encoder tests assert exact bytes.** Compare against
   `INSTRUCTION_MAP.get(mnemonic)!.encode(...)` or a `Uint8Array.from([...])`
   literal. Do not weaken byte tests to length-only checks.
 - Length checks are acceptable for composite assembly scenarios whose exact
   bytes are covered by an encoder-level test.
-- CLI tests spawn `npx tsx --conditions @risc-v-asm/source src/bin.ts ...` via
+- CLI tests spawn
+  `node --import tsx --conditions @risc-v-asm/source src/bin.ts ...` via
   `runCli` in `src/bin.test.ts`; `runCli` injects `--mno-relax` and returns
-  `{ exitCode, stdout, stderr, stdoutBytes }`.
+  `{ exitCode, stdout, stderr, stdoutBytes }`. Spawn `process.execPath`, not
+  `npx`: on Windows `npx` is `npx.cmd`, which `spawn` cannot resolve without a
+  shell.
 - Use `tempDir()` for file-creating tests.
 - **Add a regression test for every bug fixed.**
 - Do not add tests for trivial lookup tables; cover them through behavior.

@@ -51,7 +51,7 @@ export const ELF64_SYMTAB_ENTSIZE = 24;
 export const ELF64_RELA_ENTSIZE = 24;
 
 /** Fields serialized in an Elf64_Shdr. */
-export type ElfSectionHeader = Readonly<{
+type ElfSectionHeader = Readonly<{
   nameOffset: number;
   type: number;
   flags: bigint;
@@ -65,7 +65,7 @@ export type ElfSectionHeader = Readonly<{
 }>;
 
 /** Fields serialized in an Elf64_Sym. */
-export type ElfSymbolEntry = Readonly<{
+type ElfSymbolEntry = Readonly<{
   nameOffset: number;
   value: bigint;
   size: bigint;

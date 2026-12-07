@@ -4,7 +4,7 @@
  */
 
 import { createWriteStream } from 'node:fs';
-import { rm } from 'node:fs/promises';
+import { rename, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { randomUUID } from 'node:crypto';
 import { join } from 'node:path';
@@ -368,7 +368,16 @@ const runAssemble = async (
       for await (const chunk of bytes) process.stdout.write(chunk);
       return 0;
     }
-    await pipeline(Readable.from(bytes), createWriteStream(options.output));
+    // Stage into a sibling file and rename on success, so a failed run neither
+    // creates an empty object nor truncates an existing output file.
+    const staging = `${options.output}.${randomUUID()}.tmp`;
+    try {
+      await pipeline(Readable.from(bytes), createWriteStream(staging));
+      await rename(staging, options.output);
+    } catch (error) {
+      await safeUnlink([staging]);
+      throw error;
+    }
     return 0;
   } finally {
     if (tempFile) await safeUnlink([tempFile]);

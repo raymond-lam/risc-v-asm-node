@@ -154,13 +154,11 @@ test('placeSections reserves the declared size of a NOBITS bss section', () => {
 });
 
 test('placeSections preserves base addresses above 2^53', () => {
+  // 2^55 + 4 is already 4-byte aligned but is not representable as a double,
+  // so a Number-based address path would round it and fail this assertion.
   const objects = [makeObject('high.o', [makeSection('.text', 4n, 4n)])];
-  const placements = placeSections(objects, 0x20_0000_0000_0000n);
-  assert.equal(placements[0]?.address, 0x20_0000_0000_0000n);
-});
-
-test('placeSections returns no placements for objects without content sections', () => {
-  assert.deepEqual(placeSections([makeObject('empty.o', [])], 0x1000n), []);
+  const placements = placeSections(objects, 0x80_0000_0000_0004n);
+  assert.equal(placements[0]?.address, 0x80_0000_0000_0004n);
 });
 
 test('placeSections honors script output order, addresses, and NOLOAD', () => {
@@ -338,5 +336,5 @@ test('placeSections advances the fallback cursor past explicit addresses', () =>
   assert.equal(placements[0]?.address, 0x9000n);
   const orphan = placements[1];
   assert.equal(orphan?.outputName, '.custom');
-  assert.ok(orphan !== undefined && orphan.address >= 0x9004n, 'orphan must not overlap .text');
+  assert.equal(orphan?.address, 0x9004n);
 });

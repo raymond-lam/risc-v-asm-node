@@ -6,8 +6,9 @@
 // CLI subcommand for the linker.  This module is the CLI exception: it may
 // deep-import from sibling modules within the link package.
 
+import { randomUUID } from 'node:crypto';
 import { createWriteStream } from 'node:fs';
-import { readFile } from 'node:fs/promises';
+import { readFile, rename, rm } from 'node:fs/promises';
 import { Readable } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
 
@@ -122,7 +123,16 @@ const runLink = async (files: readonly string[], options: LdOptions): Promise<nu
     return 0;
   }
 
-  await pipeline(Readable.from(bytes), createWriteStream(options.output));
+  // Stage into a sibling file and rename on success, so a failed link neither
+  // creates an empty executable nor truncates an existing output file.
+  const staging = `${options.output}.${randomUUID()}.tmp`;
+  try {
+    await pipeline(Readable.from(bytes), createWriteStream(staging));
+    await rename(staging, options.output);
+  } catch (error) {
+    await rm(staging, { force: true });
+    throw error;
+  }
   return 0;
 };
 

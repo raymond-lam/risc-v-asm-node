@@ -1,12 +1,35 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { resolveOperands } from '#assemble/encode/operands';
+import { INSTRUCTION_MAP } from '#assemble/instructions';
 import type { InstructionSignature } from '#assemble/instructions';
 
 const emptySymbols = new Map<string, number>();
 // These unit signatures carry no mnemonic of their own; the label only
 // reaches metadata diagnostics.
 const noContext = { address: 0, symbols: emptySymbols, mnemonic: 'test' };
+
+type SourceSignature = InstructionSignature['sourceSignature'];
+
+/** Resolve operands through one real registry signature without parsing or encoding. */
+const resolveRegistered = (
+  mnemonic: string,
+  operands: readonly string[],
+  sourceSignature?: SourceSignature
+): number[] => {
+  const entry = INSTRUCTION_MAP.get(mnemonic);
+  assert.ok(entry, `missing registry entry ${mnemonic}`);
+  const signature =
+    sourceSignature === undefined
+      ? entry.signatures[0]
+      : entry.signatures.find(
+          (candidate) =>
+            candidate.sourceSignature.length === sourceSignature.length &&
+            candidate.sourceSignature.every((type, index) => type === sourceSignature[index])
+        );
+  assert.ok(signature, `missing requested signature for ${mnemonic}`);
+  return resolveOperands(operands, signature, { address: 0, symbols: emptySymbols, mnemonic });
+};
 
 // Helper: a single-register signature
 const regSig: InstructionSignature = {
@@ -326,4 +349,264 @@ test('resolveAddress malformed text with addressPart base returns 0', () => {
   };
   const result = resolveOperands(['x2'], badBaseSig, noContext);
   assert.strictEqual(result[0], 0);
+});
+
+// ── real registry signatures: ordinary addresses and CSRs ──
+
+test('a negative offset keeps its sign through operand resolution', () => {
+  assert.deepEqual(resolveRegistered('lw', ['a0', '-8(sp)'], ['register', 'address']), [10, 2, -8]);
+});
+
+test('csrrw accepts CSR names and numeric addresses in (rd, csr, rs1) order', () => {
+  assert.deepEqual(resolveRegistered('csrrw', ['a0', 'mstatus', 'a1']), [10, 11, 0x300]);
+  assert.deepEqual(resolveRegistered('csrrw', ['a0', '0x300', 'a1']), [10, 11, 0x300]);
+  assert.deepEqual(resolveRegistered('csrrw', ['a0', '4095', 'a1']), [10, 11, 0xfff]);
+});
+
+test('csrrs and csrrc use (rd, csr, rs1) source operand order', () => {
+  assert.deepEqual(resolveRegistered('csrrs', ['a0', 'misa', 'x0']), [10, 0, 0x301]);
+  assert.deepEqual(resolveRegistered('csrrc', ['a0', 'mstatus', 'a1']), [10, 11, 0x300]);
+});
+
+test('immediate CSR instructions accept CSR names', () => {
+  assert.deepEqual(resolveRegistered('csrrwi', ['a0', 'mstatus', '5']), [10, 0x300, 5]);
+  assert.deepEqual(resolveRegistered('csrrsi', ['a0', 'mie', '7']), [10, 0x304, 7]);
+  assert.deepEqual(resolveRegistered('csrrci', ['a0', 'mcause', '9']), [10, 0x342, 9]);
+});
+
+test('CSR pseudo-instructions accept CSR names', () => {
+  const cases = [
+    ['csrr', ['a0', 'mstatus'], [10, 0x300]],
+    ['csrw', ['mstatus', 'a0'], [0x300, 10]],
+    ['csrs', ['satp', 'a1'], [0x180, 11]],
+    ['csrc', ['fflags', 'a2'], [0x001, 12]],
+    ['csrwi', ['mstatus', '3'], [0x300, 3]],
+    ['csrsi', ['mie', '4'], [0x304, 4]],
+    ['csrci', ['mcause', '5'], [0x342, 5]],
+  ] as const;
+  for (const [mnemonic, operands, expected] of cases) {
+    assert.deepEqual(resolveRegistered(mnemonic, operands), expected, mnemonic);
+  }
+});
+
+test('CSR operands reject unknown names and out-of-range addresses', () => {
+  assert.throws(() => resolveRegistered('csrrw', ['a0', 'notacsr', 'a1']), /unknown CSR/);
+  assert.throws(() => resolveRegistered('csrrw', ['a0', '4096', 'a1']), /out of range/);
+  assert.throws(() => resolveRegistered('csrrw', ['a0', '-1', 'a1']), /out of range/);
+});
+
+// ── real registry signatures: scattered compressed addresses ──
+
+test('compressed load/store address forms resolve the scattered offset fields', () => {
+  const address: SourceSignature = ['register', 'address'];
+  assert.deepEqual(resolveRegistered('c.lw', ['a0', '12(a1)'], address), [10, 11, 2, 1]);
+  assert.deepEqual(resolveRegistered('c.sw', ['a0', '12(a1)'], address), [11, 10, 2, 1]);
+  assert.deepEqual(resolveRegistered('c.ld', ['a0', '8(a1)'], address), [10, 11, 0, 1]);
+  assert.deepEqual(resolveRegistered('c.sd', ['a0', '8(a1)'], address), [11, 10, 1, 0]);
+  assert.deepEqual(resolveRegistered('c.fld', ['a0', '8(a1)'], address), [10, 11, 0, 1]);
+  assert.deepEqual(resolveRegistered('c.fsd', ['a0', '8(a1)'], address), [11, 10, 0, 1]);
+  assert.deepEqual(resolveRegistered('c.lw', ['a0', '4(a1)'], address), [10, 11, 2, 0]);
+});
+
+test('compressed load/store address forms reject misaligned offsets', () => {
+  const address: SourceSignature = ['register', 'address'];
+  assert.throws(
+    () => resolveRegistered('c.lw', ['a0', '6(a1)'], address),
+    /offset 6 is not encodable: must be a multiple of 4/
+  );
+  assert.throws(
+    () => resolveRegistered('c.fsd', ['a0', '12(a1)'], address),
+    /offset 12 is not encodable: must be a multiple of 8/
+  );
+});
+
+test('c.swsp resolves the scaled byte offset in the scattered CSS field', () => {
+  const address: SourceSignature = ['register', 'address'];
+  assert.deepEqual(resolveRegistered('c.swsp', ['a0', '0(sp)'], address), [10, 0]);
+  assert.deepEqual(resolveRegistered('c.swsp', ['a0', '4(sp)'], address), [10, 4]);
+  assert.deepEqual(resolveRegistered('c.swsp', ['a0', '12(sp)'], address), [10, 12]);
+  assert.deepEqual(resolveRegistered('c.swsp', ['a0', '64(sp)'], address), [10, 1]);
+});
+
+test('c.sdsp resolves the scaled byte offset in the scattered CSS field', () => {
+  const address: SourceSignature = ['register', 'address'];
+  assert.deepEqual(resolveRegistered('c.sdsp', ['a0', '8(sp)'], address), [10, 8]);
+  assert.deepEqual(resolveRegistered('c.sdsp', ['a0', '16(sp)'], address), [10, 16]);
+  assert.deepEqual(resolveRegistered('c.sdsp', ['a0', '64(sp)'], address), [10, 1]);
+});
+
+test('c.swsp and c.sdsp keep their raw field forms', () => {
+  const raw: SourceSignature = ['number', 'number'];
+  assert.deepEqual(resolveRegistered('c.swsp', ['10', '4'], raw), [10, 4]);
+  assert.deepEqual(resolveRegistered('c.sdsp', ['10', '4'], raw), [10, 4]);
+});
+
+test('c.swsp and c.sdsp reject misaligned and out-of-range offsets', () => {
+  const address: SourceSignature = ['register', 'address'];
+  assert.throws(
+    () => resolveRegistered('c.swsp', ['a0', '6(sp)'], address),
+    /must be a multiple of 4/
+  );
+  assert.throws(
+    () => resolveRegistered('c.sdsp', ['a0', '12(sp)'], address),
+    /must be a multiple of 8/
+  );
+  assert.throws(
+    () => resolveRegistered('c.swsp', ['a0', '256(sp)'], address),
+    /c\.swsp offset must be within 0\.\.252/
+  );
+  assert.throws(
+    () => resolveRegistered('c.sdsp', ['a0', '512(sp)'], address),
+    /c\.sdsp offset must be within 0\.\.504/
+  );
+});
+
+test('c.swsp and c.sdsp require sp as the base register', () => {
+  const address: SourceSignature = ['register', 'address'];
+  assert.throws(
+    () => resolveRegistered('c.swsp', ['a0', '4(a0)'], address),
+    /c\.swsp requires sp as base register/
+  );
+  assert.throws(
+    () => resolveRegistered('c.sdsp', ['a0', '8(a0)'], address),
+    /c\.sdsp requires sp as base register/
+  );
+});
+
+test('c.lwsp resolves offset(sp) in the scattered CI fields', () => {
+  const address: SourceSignature = ['register', 'address'];
+  assert.deepEqual(resolveRegistered('c.lwsp', ['a0', '0(sp)'], address), [10, 0, 0]);
+  assert.deepEqual(resolveRegistered('c.lwsp', ['a0', '4(sp)'], address), [10, 0, 4]);
+  assert.deepEqual(resolveRegistered('c.lwsp', ['a0', '248(sp)'], address), [10, 1, 27]);
+});
+
+test('c.ldsp resolves offset(sp) in the scattered CI fields', () => {
+  const address: SourceSignature = ['register', 'address'];
+  assert.deepEqual(resolveRegistered('c.ldsp', ['a0', '0(sp)'], address), [10, 0, 0]);
+  assert.deepEqual(resolveRegistered('c.ldsp', ['a0', '8(sp)'], address), [10, 0, 8]);
+  assert.deepEqual(resolveRegistered('c.ldsp', ['a0', '496(sp)'], address), [10, 1, 23]);
+});
+
+test('c.fldsp resolves offset(sp) like c.ldsp', () => {
+  assert.deepEqual(
+    resolveRegistered('c.fldsp', ['a0', '8(sp)'], ['register', 'address']),
+    [10, 0, 8]
+  );
+});
+
+test('c.fsdsp resolves offset(sp) in the scattered CSS field', () => {
+  const address: SourceSignature = ['register', 'address'];
+  assert.deepEqual(resolveRegistered('c.fsdsp', ['a0', '8(sp)'], address), [10, 8]);
+  assert.deepEqual(resolveRegistered('c.fsdsp', ['a0', '16(sp)'], address), [10, 16]);
+});
+
+test('compressed stack loads and stores reject bad offsets and bases', () => {
+  const address: SourceSignature = ['register', 'address'];
+  assert.throws(
+    () => resolveRegistered('c.lwsp', ['a0', '2(sp)'], address),
+    /offset 2 is not encodable: must be a multiple of 4/
+  );
+  assert.throws(
+    () => resolveRegistered('c.lwsp', ['a0', '256(sp)'], address),
+    /c\.lwsp offset must be within 0\.\.252/
+  );
+  assert.throws(
+    () => resolveRegistered('c.lwsp', ['a0', '4(a0)'], address),
+    /c\.lwsp requires sp as base register/
+  );
+  assert.throws(
+    () => resolveRegistered('c.lwsp', ['a0', '4'], address),
+    /requires an offset\(sp\) operand/
+  );
+  assert.throws(
+    () => resolveRegistered('c.ldsp', ['a0', '12(sp)'], address),
+    /offset 12 is not encodable: must be a multiple of 8/
+  );
+  assert.throws(
+    () => resolveRegistered('c.ldsp', ['a0', '512(sp)'], address),
+    /c\.ldsp offset must be within 0\.\.504/
+  );
+  assert.throws(
+    () => resolveRegistered('c.fldsp', ['a0', '8(a0)'], address),
+    /c\.fldsp requires sp as base register/
+  );
+  assert.throws(
+    () => resolveRegistered('c.fsdsp', ['a0', '12(sp)'], address),
+    /offset 12 is not encodable: must be a multiple of 8/
+  );
+  assert.throws(
+    () => resolveRegistered('c.fsdsp', ['a0', '8(a0)'], address),
+    /c\.fsdsp requires sp as base register/
+  );
+  assert.throws(
+    () => resolveRegistered('c.sdsp', ['a0', '8'], address),
+    /requires an offset\(sp\) operand/
+  );
+});
+
+test('c.addi16sp resolves the bare nzimm in the scattered CI fields', () => {
+  const natural: SourceSignature = ['number'];
+  const raw: SourceSignature = ['number', 'number'];
+  assert.deepEqual(resolveRegistered('c.addi16sp', ['16'], natural), [0, 16]);
+  assert.deepEqual(resolveRegistered('c.addi16sp', ['-16'], natural), [1, 31]);
+  assert.deepEqual(resolveRegistered('c.addi16sp', ['496'], natural), [0, 31]);
+  assert.deepEqual(resolveRegistered('c.addi16sp', ['-512'], natural), [1, 0]);
+  assert.deepEqual(resolveRegistered('c.addi16sp', ['1', '31'], raw), [1, 31]);
+});
+
+test('c.addi16sp rejects zero, misaligned, and out-of-range adjustments', () => {
+  const natural: SourceSignature = ['number'];
+  assert.throws(
+    () => resolveRegistered('c.addi16sp', ['0'], natural),
+    /immediate 0 is not encodable: c\.addi16sp requires a nonzero adjustment/
+  );
+  assert.throws(
+    () => resolveRegistered('c.addi16sp', ['8'], natural),
+    /immediate 8 is misaligned: bits 0\.\.3 must be zero/
+  );
+  assert.throws(
+    () => resolveRegistered('c.addi16sp', ['512'], natural),
+    /c\.addi16sp must be within -512\.\.496/
+  );
+  assert.throws(
+    () => resolveRegistered('c.addi16sp', ['-528'], natural),
+    /c\.addi16sp must be within -512\.\.496/
+  );
+  assert.throws(
+    () => resolveRegistered('c.addi16sp', ['16(sp)'], natural),
+    /c\.addi16sp takes a bare immediate, not offset\(base\)/
+  );
+});
+
+test('c.beqz and c.bnez resolve relative offsets in the scattered CB fields', () => {
+  const address: SourceSignature = ['register', 'address'];
+  assert.deepEqual(resolveRegistered('c.beqz', ['a0', '2'], address), [10, 2, 0]);
+  assert.deepEqual(resolveRegistered('c.beqz', ['a0', '-2'], address), [10, 31, 7]);
+  assert.deepEqual(resolveRegistered('c.beqz', ['a0', '254'], address), [10, 31, 3]);
+  assert.deepEqual(resolveRegistered('c.beqz', ['a0', '-256'], address), [10, 0, 4]);
+  assert.deepEqual(resolveRegistered('c.bnez', ['a0', '2'], address), [10, 2, 0]);
+});
+
+test('compressed conditional branches reject misaligned and out-of-range offsets', () => {
+  const address: SourceSignature = ['register', 'address'];
+  assert.throws(
+    () => resolveRegistered('c.beqz', ['a0', '3'], address),
+    /offset 3 is not encodable: must be a multiple of 2/
+  );
+  assert.throws(
+    () => resolveRegistered('c.beqz', ['a0', '256'], address),
+    /c\.beqz offset must be within -256\.\.254/
+  );
+  assert.throws(
+    () => resolveRegistered('c.beqz', ['a0', '-258'], address),
+    /c\.beqz offset must be within -256\.\.254/
+  );
+  assert.throws(
+    () => resolveRegistered('c.bnez', ['a0', '256'], address),
+    /c\.bnez offset must be within -256\.\.254/
+  );
+  assert.throws(
+    () => resolveRegistered('c.beqz', ['a0', '4(sp)'], address),
+    /c\.beqz takes a bare target, not offset\(base\)/
+  );
 });
