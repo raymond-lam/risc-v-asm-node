@@ -18,7 +18,6 @@ import {
   encodeCss,
   encodeFenceFields,
   encodeI,
-  encodeJ,
   encodeJFields,
   encodeR,
   encodeR4,
@@ -55,10 +54,6 @@ test('base formats encode known instructions', () => {
   assert.deepEqual(
     encodeU(0b0110111, 0x12345, 1), // lui x1, 0x12345
     bytes(0xb7, 0x50, 0x34, 0x12)
-  );
-  assert.deepEqual(
-    encodeJ(0b1101111, 8, 1), // jal x1, +8
-    bytes(0xef, 0x00, 0x80, 0x00)
   );
 });
 

@@ -206,36 +206,51 @@ const uleb128 = (value: number): Uint8Array => {
 // RISC-V attributes section
 // ---------------------------------------------------------------------------
 
+/**
+ * Build the `.riscv.attributes` section content.
+ *
+ * Layout from the RISC-V ELF psABI: the format byte `A`, then vendor
+ * sub-sections. A sub-section is a little-endian uint32 size, the
+ * NUL-terminated vendor name, and sub-sections. A sub-section is a ULEB128
+ * tag, a uint32 size, and attribute entries. Each entry is a ULEB128 tag
+ * followed by that tag's value: a ULEB128 for `Tag_RISCV_stack_align` and a
+ * NUL-terminated string for `Tag_RISCV_arch`. Every size field counts the
+ * bytes it introduces.
+ *
+ * @param stackAlign - Required stack alignment in bytes.
+ * @param archString - Normalized ISA string, e.g. `rv64i2p1_m2p0`.
+ * @returns The section bytes.
+ */
 const buildRiscvAttributes = (stackAlign: number, archString: string): Uint8Array => {
   const encoder = new TextEncoder();
-  const chunks: Uint8Array[] = [];
-  chunks.push(Uint8Array.from([0x41, 0x01, 0x00]));
-  const subChunks: Uint8Array[] = [];
-  const stackAlignBytes = uleb128(stackAlign);
-  subChunks.push(uleb128(TAG_RISCV_STACK_ALIGN));
-  subChunks.push(uleb128(stackAlignBytes.length));
-  subChunks.push(stackAlignBytes);
   const archBytes = encoder.encode(archString);
-  subChunks.push(uleb128(TAG_RISCV_ARCH));
-  subChunks.push(uleb128(archBytes.length + 1));
-  subChunks.push(archBytes);
-  subChunks.push(new Uint8Array(1));
-  const subTotal = subChunks.reduce((sum, c) => sum + c.length, 0);
-  const subPayload = new Uint8Array(subTotal);
-  let subOff = 0;
-  for (const c of subChunks) {
-    subPayload.set(c, subOff);
-    subOff += c.length;
-  }
-  chunks.push(uleb128(TAG_FILE));
-  chunks.push(uleb128(subPayload.length));
-  chunks.push(subPayload);
-  const total = chunks.reduce((sum, c) => sum + c.length, 0);
-  const result = new Uint8Array(total);
-  let off = 0;
-  for (const c of chunks) {
-    result.set(c, off);
-    off += c.length;
+  const entries: Uint8Array[] = [
+    uleb128(TAG_RISCV_STACK_ALIGN),
+    uleb128(stackAlign),
+    uleb128(TAG_RISCV_ARCH),
+    archBytes,
+    new Uint8Array(1),
+  ];
+  const entriesSize = entries.reduce((sum, chunk) => sum + chunk.length, 0);
+  const fileTagSize = 1 + 4;
+  const vendorName = encoder.encode('riscv\0');
+  const subSectionSize = fileTagSize + entriesSize;
+  const vendorSize = 4 + vendorName.length + subSectionSize;
+  const sectionSize = 1 + vendorSize;
+
+  const chunks: Uint8Array[] = [
+    Uint8Array.of(0x41),
+    bytes32(vendorSize),
+    vendorName,
+    uleb128(TAG_FILE),
+    bytes32(subSectionSize),
+    ...entries,
+  ];
+  const result = new Uint8Array(sectionSize);
+  let offset = 0;
+  for (const chunk of chunks) {
+    result.set(chunk, offset);
+    offset += chunk.length;
   }
   return result;
 };

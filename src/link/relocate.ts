@@ -28,10 +28,11 @@
 // PCREL_HI20 instruction (a label at the auipc).  The linker looks up the
 // HI20 at that address and uses the HI20's symbol/addend to compute S+A-P.
 
-import type { InputObject, InputSection } from '#link/elf';
+import type { InputObject, InputSection, InputSymbol } from '#link/elf';
 import type { InputRelocation } from '#relocation';
 import type { ResolvedSymbol } from '#link/resolve-symbols';
 import type { SectionPlacement } from '#link/placement';
+import { SHN_ABS, STB_LOCAL } from '#elf';
 import { readUint32, toBufferSize, writeInteger } from '#utils/bytes';
 
 import {
@@ -60,6 +61,37 @@ type ResolvedRelocation = Readonly<{
   /** Addend (A). */
   addend: bigint;
 }>;
+
+/**
+ * Resolve the value (S) of a relocation's symbol.
+ *
+ * Globals come from the cross-object symbol table, which also applies weak and
+ * strong precedence. Locals are deliberately absent from that table (they are
+ * not exported), so their address is derived from the placed input section plus
+ * the symbol's section-relative value. Resolving locals by name instead would
+ * be wrong: two objects may define the same local name.
+ *
+ * @param object - Object that owns the symbol.
+ * @param symbol - Symbol referenced by the relocation.
+ * @param symbols - Resolved cross-object symbol table.
+ * @param inputAddresses - Object name to section name to placed VMA.
+ * @returns The symbol's address, or 0 for an unresolvable symbol.
+ */
+const resolveSymbolValue = (
+  object: InputObject,
+  symbol: InputSymbol,
+  symbols: ReadonlyMap<string, ResolvedSymbol>,
+  inputAddresses: ReadonlyMap<string, ReadonlyMap<string, bigint>>
+): bigint => {
+  const resolved = symbols.get(symbol.name);
+  if (symbol.binding !== STB_LOCAL && resolved !== undefined) return resolved.address;
+  if (symbol.sectionIndex === SHN_ABS) return symbol.value;
+  if (symbol.sectionName !== null) {
+    const sectionAddress = inputAddresses.get(object.name)?.get(symbol.sectionName);
+    if (sectionAddress !== undefined) return sectionAddress + symbol.value;
+  }
+  return resolved?.address ?? 0n;
+};
 
 /**
  * Find the HI20 relocation that a PCREL_LO12 references.
@@ -196,6 +228,17 @@ const relocate = (
     sectionIndex.set(obj.name, secMap);
   }
 
+  // Placed address of every input section, so local symbols can be resolved
+  // without exporting them through the cross-object symbol table.
+  const inputAddresses = new Map<string, Map<string, bigint>>();
+  for (const placement of placements) {
+    for (const input of placement.inputs) {
+      const bySection = inputAddresses.get(input.objectName) ?? new Map<string, bigint>();
+      bySection.set(input.sectionName, placement.address + input.offset);
+      inputAddresses.set(input.objectName, bySection);
+    }
+  }
+
   // Collect all relocations with resolved context for PCREL_LO12 pairing.
   const allRelocations: ResolvedRelocation[] = [];
   const hi20ByPlace = new Map<bigint, ResolvedRelocation>();
@@ -237,8 +280,7 @@ const relocate = (
         const sym = obj.symbols[reloc.symbolIndex];
         if (sym === undefined) continue;
 
-        const resolved = symbols.get(sym.name);
-        const symbolValue = resolved?.address ?? 0n;
+        const symbolValue = resolveSymbolValue(obj, sym, symbols, inputAddresses);
         const place = placement.address + input.offset + reloc.offset;
 
         const relocWithContext: ResolvedRelocation = {
@@ -273,8 +315,7 @@ const relocate = (
         const sym = obj.symbols[reloc.symbolIndex];
         if (sym === undefined) continue;
 
-        const resolved = symbols.get(sym.name);
-        const symbolValue = resolved?.address ?? 0n;
+        const symbolValue = resolveSymbolValue(obj, sym, symbols, inputAddresses);
         const place = placement.address + input.offset + reloc.offset;
         const fileOffset = toBufferSize(input.offset + reloc.offset, 'relocation offset');
         const width = reloc.type === R_RISCV_64 ? 8 : 4;

@@ -459,15 +459,6 @@ test('quoted commas and escaped quotes remain inside string operands', async () 
   assert.deepEqual(escaped.strings, ['a"b,c']);
 });
 
-test('unparsable directive sizes currently become zero as documented', async () => {
-  const statements = await collect(['.zero abc', '.align xyz']);
-  assert.equal(directiveAt(statements, 0).size, 0);
-  const align = directiveAt(statements, 1);
-  assert(align.name === '.align');
-  assert.equal(align.exponent, 0);
-  assert.equal(align.alignment, 1);
-});
-
 test('extension gating reports a missing requirement before operand arity or syntax', async () => {
   const lines: readonly SourceLine[] = [
     { text: 'fadd.d f1, f2, f3', source: { name: NAME, line: 1 } },

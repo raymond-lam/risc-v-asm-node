@@ -280,3 +280,52 @@ test('relocate rejects relocations into NOBITS output sections', () => {
     /Relocation into NOBITS output section "\.bss"/
   );
 });
+
+test('relocate resolves a local symbol from its placed section, not the global table', () => {
+  const object: InputObject = {
+    name: 'local.o',
+    sections: [
+      {
+        name: '.data',
+        type: 1,
+        flags: 3n,
+        alignment: 8n,
+        data: new Uint8Array(8),
+        size: 8n,
+        relocations: [{ offset: 0n, type: R_RISCV_32, symbolIndex: 1, addend: 0n }],
+      },
+    ],
+    symbols: [
+      { name: '', value: 0n, size: 0n, binding: 0, type: 0, sectionIndex: 0, sectionName: null },
+      {
+        name: 'target',
+        value: 4n,
+        size: 0n,
+        binding: 0,
+        type: 0,
+        sectionIndex: 1,
+        sectionName: '.data',
+      },
+    ],
+    flags: 0,
+  };
+  const placement: SectionPlacement = {
+    outputName: '.data',
+    address: 0x2000n,
+    alignment: 8n,
+    size: 8n,
+    flags: 3n,
+    noBits: false,
+    inputs: [{ objectName: 'local.o', sectionName: '.data', offset: 0n }],
+  };
+
+  // Locals are never exported through the cross-object table, so an empty map
+  // must still resolve `target` to its placed section address plus its value.
+  const output = relocate([object], [placement], new Map()).get('.data');
+
+  assert.ok(output);
+  assert.equal(
+    new DataView(output.buffer, output.byteOffset, output.byteLength).getUint32(0, true),
+    0x2004
+  );
+});

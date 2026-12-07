@@ -185,38 +185,6 @@ export const encodeU = (opcode: number, imm20: number, rd: number): Uint8Array =
   bytes32(((imm20 & 0xfffff) << 12) | ((rd & 0x1f) << 7) | (opcode & 0x7f));
 
 /**
- * Encodes a base J-format instruction as a 4-byte little-endian encoding.
- *
- * J format is used by jal.
- *
- * Bit layout of the 32-bit instruction (offset bits are scattered):
- *   off[20] [31] | off[10:1] [30:21] | off[11] [20] | off[19:12] [19:12] |
- *   rd [11:7] | opcode [6:0]
- *
- * Argument mapping:
- * - `opcode` -> opcode, `rd` -> rd (link register)
- * - `offset21` -> the 21-bit offset in normal numeric order; the pieces
- *   are extracted and scattered to the positions above
- *
- * Note: offset bit 0 must be 0 (J offsets are multiples of 2) and is not
- * encoded. Negative offsets are handled by masking the two's-complement
- * value before the shifts. The offset range is +/- 1 MiB.
- *
- * @returns 4-byte little-endian Uint8Array containing the encoding.
- */
-export const encodeJ = (opcode: number, offset21: number, rd: number): Uint8Array =>
-  // The offset pieces are scattered: bit 20 to [31], bits [10:1] to [30:21],
-  // bit 11 to [20], and bits [19:12] to [19:12].
-  bytes32(
-    ((((offset21 & 0x1fffff) >> 20) & 0x1) << 31) |
-      ((((offset21 & 0x1fffff) >> 1) & 0x3ff) << 21) |
-      ((((offset21 & 0x1fffff) >> 11) & 0x1) << 20) |
-      ((((offset21 & 0x1fffff) >> 12) & 0xff) << 12) |
-      ((rd & 0x1f) << 7) |
-      (opcode & 0x7f)
-  );
-
-/**
  * Encodes a compressed CR-format instruction as a 2-byte little-endian encoding.
  *
  * CR format is used by c.mv, c.add, c.jr, c.jalr, c.ebreak and (on RV64)

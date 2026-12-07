@@ -1,5 +1,7 @@
 # risc-v-asm
 
+[![Coverage Status](https://coveralls.io/repos/github/raymond-lam/risc-v-asm-node/badge.svg?branch=main)](https://coveralls.io/github/raymond-lam/risc-v-asm-node?branch=main)
+
 An ESM-only TypeScript library and command-line assembler and static linker for
 RISC-V (RV64). The assembler resolves labels, expands pseudo-instructions, emits
 per-section relocations, and writes **ELF64 ET_REL** object files. The linker

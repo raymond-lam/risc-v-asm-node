@@ -14,6 +14,15 @@
  * limitations under the License.
  */
 
+/**
+ * Integration tests for the assembler composition root.
+ *
+ * Each test drives `assemble` end to end — source text or file paths in, ELF64
+ * ET_REL bytes out — and compares the whole object against the golden bytes in
+ * `#testing/elf`. Nothing here re-parses the object, so a regression in layout,
+ * encoding, or ELF emission surfaces as a byte difference.
+ */
+
 import assert from 'node:assert/strict';
 import { mkdtemp, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -21,163 +30,98 @@ import { join } from 'node:path';
 import test from 'node:test';
 
 import { assemble } from '#assemble';
+import { ELF64_EHDR_SIZE } from '#elf';
+import {
+  COMPRESSED_OBJECT,
+  COMPRESSED_SOURCE,
+  DEFSYM_OBJECT,
+  MULTI_FILE_OBJECT,
+  NOP_OBJECT,
+  NOP_WITH_ATTRIBUTES_OBJECT,
+  RELOCS_OBJECT,
+  RELOCS_SOURCE,
+  SECTIONS_OBJECT,
+  SECTIONS_SOURCE,
+} from '#testing/elf';
 import { collectBytes } from '#testing/stream';
 
-/**
- * Parse an ELF64 object's .text section.
- */
-const readElfText = (elf: Uint8Array): Uint8Array => {
-  if (elf.length < 64) return new Uint8Array();
-  const eShoff =
-    (elf[40] ?? 0) |
-    ((elf[41] ?? 0) << 8) |
-    ((elf[42] ?? 0) << 16) |
-    ((elf[43] ?? 0) << 24) |
-    ((elf[44] ?? 0) * 0x1_0000_0000 +
-      (elf[45] ?? 0) * 0x100_0000_0000 +
-      (elf[46] ?? 0) * 0x1_0000_0000_0000 +
-      (elf[47] ?? 0) * 0x100_0000_0000_0000);
-  const eShnum = (elf[60] ?? 0) | ((elf[61] ?? 0) << 8);
-  const eShentsize = (elf[58] ?? 0) | ((elf[59] ?? 0) << 8);
-  // Read .text section header (index 1)
-  if (eShnum < 2) return new Uint8Array();
-  const shOff = eShoff + eShentsize;
-  const shSize =
-    (elf[shOff + 32] ?? 0) |
-    ((elf[shOff + 33] ?? 0) << 8) |
-    ((elf[shOff + 34] ?? 0) << 16) |
-    ((elf[shOff + 35] ?? 0) << 24) |
-    ((elf[shOff + 36] ?? 0) * 0x1_0000_0000 +
-      (elf[shOff + 37] ?? 0) * 0x100_0000_0000 +
-      (elf[shOff + 38] ?? 0) * 0x1_0000_0000_0000 +
-      (elf[shOff + 39] ?? 0) * 0x100_0000_0000_0000);
-  const shOffset =
-    (elf[shOff + 24] ?? 0) |
-    ((elf[shOff + 25] ?? 0) << 8) |
-    ((elf[shOff + 26] ?? 0) << 16) |
-    ((elf[shOff + 27] ?? 0) << 24) |
-    ((elf[shOff + 28] ?? 0) * 0x1_0000_0000 +
-      (elf[shOff + 29] ?? 0) * 0x100_0000_0000 +
-      (elf[shOff + 30] ?? 0) * 0x1_0000_0000_0000 +
-      (elf[shOff + 31] ?? 0) * 0x100_0000_0000_0000);
-  return elf.slice(shOffset, shOffset + shSize);
-};
+const NOP_SOURCE = 'nop\n';
 
-test('assemble treats a string as source text and emits an ELF object with the correct .text bytes', async () => {
-  const buf = await collectBytes(assemble('addi x1, x0, 42\nnop'));
-  const text = readElfText(buf);
-  assert.deepEqual(text, Uint8Array.from([0x93, 0x00, 0xa0, 0x02, 0x13, 0x00, 0x00, 0x00]));
-});
-
-test('assemble streams file paths afresh for layout and encoding', async () => {
-  const directory = await mkdtemp(join(tmpdir(), 'riscv-assemble-'));
-  const first = join(directory, 'first.s');
-  const second = join(directory, 'second.s');
-  await writeFile(first, 'start: addi x1, x0, 42\n');
-  await writeFile(second, 'beq x1, x0, start\n');
-
-  const buf = await collectBytes(assemble([first, second]));
-  const text = readElfText(buf);
-  assert.strictEqual(text.length, 8);
-  // The ELF encode path replaces symbol references with zero placeholders
-  // and records relocations for fixup, so `start` becomes 0 in the text.
-  assert.deepEqual(text, Uint8Array.from([0x93, 0x00, 0xa0, 0x02, 0x63, 0x80, 0x00, 0x00]));
-});
-
-test('assemble treats an empty path array as empty source', async () => {
-  const buf = await collectBytes(assemble([]));
-  const text = readElfText(buf);
-  assert.strictEqual(text.length, 0);
-});
-
-test('assemble resolves defsym values into absolute symbols', async () => {
-  const defined = await collectBytes(
-    assemble('addi x1, x0, value', { defsym: ['value=0b10_1010'] })
-  );
-  const text = readElfText(defined);
-  // The ELF encode path replaces symbol references with zero placeholders.
-  assert.deepEqual(text, Uint8Array.from([0x93, 0x00, 0x00, 0x00]));
-});
-
-test('a defsym that collides with a source label is rejected', async () => {
-  // Redefining a symbol is an error: as(1) documents .set as the way to
-  // override a --defsym value, which this assembler does not implement.
-  await assert.rejects(
-    async () => await collectBytes(assemble('value: addi x1, x0, value', { defsym: ['value=42'] })),
-    /--defsym "value" conflicts with a source label of the same name/
-  );
-});
-
-test('assemble yields more than one chunk for multi-instruction source (streaming)', async () => {
+test('assemble streams the ELF header first and emits the exact object', async () => {
   const chunks: Uint8Array[] = [];
-  for await (const chunk of assemble('addi x1, x0, 1\naddi x2, x1, 2\nnop')) {
-    chunks.push(chunk);
-  }
-  assert.ok(chunks.length >= 2, `expected at least 2 chunks, got ${chunks.length}`);
-  // Concatenate and verify
-  const total = chunks.reduce((sum, c) => sum + c.length, 0);
-  const buf = new Uint8Array(total);
-  let off = 0;
-  for (const chunk of chunks) {
-    buf.set(chunk, off);
-    off += chunk.length;
-  }
-  // Check that the concatenated buffer is a valid ELF with correct .text
-  const text = readElfText(buf);
-  assert.strictEqual(text.length, 12, '.text should be 12 bytes (3 × 4-byte instructions)');
+  for await (const chunk of assemble(NOP_SOURCE)) chunks.push(chunk);
+
+  assert.ok(chunks.length > 1, 'expected a header chunk followed by section chunks');
+  assert.equal(chunks[0]?.length, ELF64_EHDR_SIZE, 'first chunk must be the ELF header');
+  assert.deepEqual(await collectBytes(assemble(NOP_SOURCE)), NOP_OBJECT);
 });
 
-test('assemble without -march allows any mnemonic including vector instructions', async () => {
-  const buf = await collectBytes(assemble('vsetvli x1, x0, 0'));
-  const text = readElfText(buf);
-  assert.strictEqual(text.length, 4);
+test('assemble routes every section payload to its own file offset', async () => {
+  const object = await collectBytes(assemble(SECTIONS_SOURCE));
+
+  assert.deepEqual(object, SECTIONS_OBJECT);
+  // `.bss` declares 8 bytes but contributes no file bytes, so the object is
+  // smaller than the sum of its section sizes.
+  assert.equal(object.length, 678);
 });
 
-test('assemble with restricted extensions rejects c.addi', async () => {
+test('assemble emits per-section RELA entries and a local-before-global symtab', async () => {
+  const object = await collectBytes(assemble(RELOCS_SOURCE));
+
+  assert.deepEqual(object, RELOCS_OBJECT);
+  // HI20, LO12_I, BRANCH, and JAL relocations each occupy one 24-byte entry.
+  assert.equal(object.length, 910);
+});
+
+test('assemble resolves labels across multiple input files', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'risc-v-asm-multi-'));
+  const first = join(dir, 'a.s');
+  const second = join(dir, 'b.s');
+  await writeFile(first, '.text\n  jal x0, other\n');
+  await writeFile(second, '.text\nother:\n  nop\n');
+
+  assert.deepEqual(await collectBytes(assemble([first, second])), MULTI_FILE_OBJECT);
+});
+
+test('assemble emits --defsym definitions as absolute globals', async () => {
+  const object = await collectBytes(assemble('.text\n  nop\n', { defsym: ['abs=0x1234'] }));
+
+  assert.deepEqual(object, DEFSYM_OBJECT);
+});
+
+test('assemble sets EF_RISCV_RVC and 2-byte text alignment for compressed code', async () => {
+  const object = await collectBytes(assemble(COMPRESSED_SOURCE));
+
+  assert.deepEqual(object, COMPRESSED_OBJECT);
+  // c.nop then c.li x1, 5: four bytes of compressed instructions.
+  assert.equal(object.length, 662);
+});
+
+test('assemble appends .riscv.attributes only when marchAttr is requested', async () => {
+  assert.deepEqual(await collectBytes(assemble(NOP_SOURCE)), NOP_OBJECT);
+  assert.deepEqual(
+    await collectBytes(assemble(NOP_SOURCE, { marchAttr: true })),
+    NOP_WITH_ATTRIBUTES_OBJECT
+  );
+});
+
+test('assemble rejects an instruction whose extension is not enabled', async () => {
   await assert.rejects(
-    () => collectBytes(assemble('c.addi x1, x0, 1', { extensions: new Set(['i', 'm']) })),
-    /c\.addi.*requires extension "c"/
+    collectBytes(assemble('mul x1, x2, x3\n', { extensions: new Set(['i']) })),
+    /Instruction "mul" at line 1 requires extension "m" which is not enabled/
   );
 });
 
-test('assemble with i and m extensions accepts mul', async () => {
-  const buf = await collectBytes(assemble('mul x1, x2, x3', { extensions: new Set(['i', 'm']) }));
-  const text = readElfText(buf);
-  assert.strictEqual(text.length, 4);
-});
-
-test('assemble with i, m, and c extensions accepts c.addi and mul', async () => {
-  const buf = await collectBytes(
-    assemble('c.addi x1, x0, 1\nmul x1, x2, x3', {
-      extensions: new Set(['i', 'm', 'c']),
-    })
-  );
-  const text = readElfText(buf);
-  // c.addi = 2 bytes, mul = 4 bytes
-  assert.strictEqual(text.length, 6);
-});
-
-test('assemble with rv64gc extensions accepts lr.d and rejects vsetvli', async () => {
-  // lr.d takes rd, (rs1), aq, rl.
-  const extensions = new Set(['i', 'm', 'a', 'f', 'd', 'zicsr', 'zifencei', 'c']);
-  const buf = await collectBytes(assemble('lr.d x1, (x2), 0, 0', { extensions }));
-  const text = readElfText(buf);
-  assert.strictEqual(text.length, 4);
-
-  // vsetvli requires ['v'] which is not in g expansion
+test('assemble reports source errors with their line number', async () => {
   await assert.rejects(
-    () => collectBytes(assemble('vsetvli x1, x0, 0', { extensions })),
-    /vsetvli.*requires extension "v"/
+    collectBytes(assemble('.text\n  bogus x1\n')),
+    /source:2: unknown mnemonic "bogus"/
   );
 });
 
-test('assemble extension error message includes mnemonic and missing extension', async () => {
-  try {
-    await collectBytes(assemble('c.addi x1, x0, 1', { extensions: new Set(['i', 'm']) }));
-    assert.fail('should have thrown');
-  } catch (e) {
-    const message = e instanceof Error ? e.message : String(e);
-    assert.match(message, /c\.addi/);
-    assert.match(message, /requires extension "c"/);
-  }
+test('assemble rejects a --defsym that collides with a source label', async () => {
+  await assert.rejects(
+    collectBytes(assemble('.text\nlbl:\n  nop\n', { defsym: ['lbl=1'] })),
+    /--defsym "lbl" conflicts with a source label of the same name/
+  );
 });

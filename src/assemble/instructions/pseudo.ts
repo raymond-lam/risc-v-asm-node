@@ -258,9 +258,6 @@ export const encodeJump = (rt: number, high20: number, low12: number): Uint8Arra
 /** Encode j offset as jal x0, offset. */
 export const encodeJ = (jimm20: number): Uint8Array => encodeJalCanonical(0, jimm20);
 
-/** Encode jal offset as jal x1, offset. */
-export const encodeJal = (jimm20: number): Uint8Array => encodeJalCanonical(1, jimm20);
-
 /** Encode ret (return) as jalr x0, 0(ra). */
 export const encodeRet = (): Uint8Array => encodeJalr(0, 1, 0);
 
@@ -398,9 +395,6 @@ export const encodeFgeQ = (rd: number, rs: number, rt: number): Uint8Array =>
 // ============================================================================
 // Fence and Pause
 // ============================================================================
-
-/** Encode fence (full memory fence) as fence iorw, iorw (fm=0, pred=0xf, succ=0xf). */
-export const encodeFence = (): Uint8Array => encodeFenceCanonical(0, 0xf, 0xf, 0, 0);
 
 /** Encode pause as fence w, 0 (fm=0, pred=0x1, succ=0). */
 export const encodePause = (): Uint8Array => encodeFenceCanonical(0, 0x1, 0, 0, 0);

@@ -1,0 +1,45 @@
+name: Coverage
+
+# Runs on PRs so Coveralls can post a delta, and on main so every PR has a
+# baseline build to diff against.
+on:
+  pull_request:
+    branches:
+      - main
+  push:
+    branches:
+      - main
+
+concurrency:
+  group: coverage-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  coverage:
+    name: Coverage
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      # Coverage is a trend line, not a compatibility test: the matrix in ci.yml
+      # already covers 24 and 26 on all three OSes. Report on the Active LTS so
+      # the number tracks the runtime that receives V8 fixes.
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 26
+          cache: npm
+      - run: npm ci
+      - run: npm run coverage
+      - name: Upload HTML report
+        uses: actions/upload-artifact@v7
+        with:
+          name: coverage-html
+          path: coverage/
+          retention-days: 7
+      - name: Upload to Coveralls
+        uses: coverallsapp/github-action@v2
+        with:
+          file: coverage/lcov.info
+          github-token: ${{ secrets.GITHUB_TOKEN }}

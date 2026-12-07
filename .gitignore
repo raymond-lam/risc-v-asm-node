@@ -4,3 +4,4 @@ dist/
 a.out
 .DS_Store
 .pi/
+coverage/
