@@ -1,7 +1,19 @@
 {
   "name": "risc-v-asm",
   "version": "0.0.0",
-  "description": "RISC-V RV64 assembler and static linker for Node.js with GNU-as/ld-style CLIs.",
+  "description": "RISC-V RV64 assembler and static linker for Node.js and TypeScript, with GNU as/ld-style CLIs and ELF64 output.",
+  "homepage": "https://github.com/raymond-lam/risc-v-asm-node#readme",
+  "bugs": {
+    "url": "https://github.com/raymond-lam/risc-v-asm-node/issues"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/raymond-lam/risc-v-asm-node.git"
+  },
+  "author": {
+    "name": "Raymond Lam",
+    "url": "https://github.com/raymond-lam"
+  },
   "license": "Apache-2.0",
   "type": "module",
   "sideEffects": false,
@@ -79,9 +91,11 @@
   "exports": {
     ".": {
       "types": "./dist/index.d.ts",
-      "import": "./dist/index.js"
+      "import": "./dist/index.js",
+      "default": "./dist/index.js"
     }
   },
+  "main": "./dist/index.js",
   "types": "./dist/index.d.ts",
   "bin": {
     "risc-v-asm": "./dist/bin.js"
@@ -92,6 +106,7 @@
     "LICENSE"
   ],
   "scripts": {
+    "prepack": "npm run build",
     "build": "rimraf dist && npm run build:types && npm run build:bundle",
     "build:bundle": "esbuild src/index.ts src/bin.ts --bundle --platform=node --format=esm --tree-shaking=true --packages=external --sourcemap=external --splitting --chunk-names=chunks/[name]-[hash] --outdir=dist --outbase=src",
     "build:types": "rolldown -c rolldown.config.mjs",
@@ -128,20 +143,26 @@
     "risc-v",
     "riscv",
     "rv64",
-    "rv64i",
-    "rv64im",
+    "riscv64",
+    "rv64gc",
     "assembler",
+    "risc-v-assembler",
     "linker",
+    "static-linker",
+    "risc-v-linker",
     "assembly",
+    "elf",
+    "elf64",
+    "object-file",
     "instruction-encoder",
     "machine-code",
-    "intel-hex",
-    "flat-binary",
-    "firmware",
     "bare-metal",
+    "embedded",
     "toolchain",
+    "risc-v-toolchain",
     "nodejs",
     "typescript",
+    "javascript",
     "cli"
   ]
 }

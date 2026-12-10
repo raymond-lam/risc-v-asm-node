@@ -86,7 +86,7 @@ export async function* assemble(
       .map(([name]) => name)
   );
 
-  const parts = computeElfParts(summary, options.marchAttr);
+  const parts = computeElfParts(summary, options.marchAttr ?? true);
 
   // Pass 2: stream the ELF file.  encode() tags every chunk with its section;
   // writeElfStream streams `.text` and places the rest by section offset.

@@ -15,13 +15,12 @@ ET_EXEC** executables.
 
 It provides:
 
-- **975 instruction encoders** across RV64I and the M, A, F, D, Q, Zfh, Zfa,
-  Zfhmin, C, Zba, Zbb, Zbc, Zbkb, Zbkx, Zbs, Zabha, Zacas, Zicsr, Zifencei, Zcb,
-  Zcmp, Zcmop, Zcmt, Zicond, Zimop, Zicbo, Zicfiss, Zawrs, Zalasr, Zk\*, Zv\*
-  (vector), H, and V extensions, plus common pseudo-instructions.
-- A streaming, two-pass parser with per-section label cursors, local numeric
+- **975 instruction encoders** across RV64I and the M, A, F, D, Q, C, H, V,
+  `Z*`, and `S*` extension families, including compressed, bit-manipulation,
+  crypto, and vector instructions, plus common pseudo-instructions.
+- A streaming, two-pass parser with per-section label cursors, unique digit-only
   labels, alignment padding, pseudo-instruction expansion, and duplicate-label
-  detection.
+  detection. Gas-style directional numeric-label references are not implemented.
 - Data directives (`.byte`, `.half`, `.word`, `.dword`, `.string`, `.zero`,
   `.align`, and friends) and multi-section output (`.text`, `.data`, `.rodata`,
   `.bss`, plus arbitrary named sections).
@@ -37,12 +36,12 @@ It provides:
 
 It is **not** a full GNU assembler. Absent by design:
 
-- Linker relaxation (`R_RISCV_RELAX`, `R_RISCV_ALIGN`) and `-mrelax`.
+- Linker relaxation (`R_RISCV_RELAX`, `R_RISCV_ALIGN`).
 - `.include`, `.file`, `.type`, `.size`, `.fill`, `.set`, and general expression
   evaluation.
 - Debug information, PIC/shared-library output, dynamic linking, big-endian output.
 - CSR privilege, read/write, or accessibility checking (CSR **names** are
-  resolved for encoding; `--mcsr-check` is rejected).
+  resolved for encoding).
 - RV32-only encodings (the target is RV64).
 
 ---
@@ -74,8 +73,8 @@ It is **not** a full GNU assembler. Absent by design:
 | `npm run check`    | `format:check` + `lint` + `type-check` + `test` (the full gate)                       |
 | `npm run fix`      | `format` + `lint:fix` (auto-format and fix lint)                                      |
 | `npm test`         | `tsx --conditions @risc-v-asm/source --test "src/**/*.test.ts"` (colocated node:test) |
-| `npm run coverage` | `c8` around `npm test`; writes `coverage/lcov.info` and `coverage/index.html`         |
-| `npm run build`    | `rimraf dist && rolldown declaration bundle && esbuild shared JS bundles`             |
+| `npm run coverage` | `c8` running the test suite; writes `coverage/lcov.info` and `coverage/index.html`    |
+| `npm run build`    | `rimraf dist` + `build:types` (rolldown declarations) + `build:bundle` (esbuild JS)   |
 
 `check` breakdown:
 
@@ -90,19 +89,21 @@ It is **not** a full GNU assembler. Absent by design:
 
 Tests are **colocated** at `src/**/*.test.ts`. Shared helpers live in `testing/`.
 
-CI runs it in `.github/workflows/coverage.yml` (ubuntu, Node 26 only) on pull
-requests and on pushes to `main`, uploading `coverage/lcov.info` to Coveralls and
-attaching the HTML report as a build artifact. The push trigger exists so each
-PR has a `main` baseline to diff against.
+CI is split between two workflows. `.github/workflows/ci.yml` runs on pull
+requests to `main`: format, lint, and type-check jobs use Ubuntu with Node 24,
+while build and test jobs cover Ubuntu, macOS, and Windows on Node 24 and 26.
+`.github/workflows/coverage.yml` runs the coverage job on Ubuntu with Node 26
+for pull requests and pushes to `main`, uploads `coverage/lcov.info` to
+Coveralls, and attaches the HTML report as an artifact. The push trigger
+provides each PR with a `main` baseline.
 
-`npm run coverage` is **not** part of `check` and never gates a build. It wraps
-the same `npm test` command in `c8` (V8 coverage via `NODE_V8_COVERAGE`),
-reporting `text` + `html` + `lcov` into the gitignored `coverage/` directory;
-raw V8 JSON goes to `node_modules/.cache/c8`. It uses `--all --src=src` so a
-module no test imports is reported at 0% instead of vanishing, and excludes
-`**/*.test.ts` and `testing/**`. Node's built-in `--experimental-test-coverage`
-is deliberately unused: it is still Stability 1 and its flags differ between the
-Node 24 and Node 26 CI legs.
+`npm run coverage` is **not** part of `check` and never gates a build. It runs
+the same test files under `c8` using `node --import tsx`, reporting `text` +
+`html` + `lcov` into the gitignored `coverage/` directory; raw coverage data
+goes to `node_modules/.cache/c8`. It uses `--all --src=src` so a module no test
+imports is reported at 0% instead of vanishing, and excludes `**/*.test.ts`
+and `testing/**`. The project uses `c8` rather than Node's built-in test
+coverage.
 
 Coverage numbers are **advisory, and unreliable for
 `src/assemble/instructions/`**: each encoder is a short arrow inside one large
@@ -123,7 +124,7 @@ src/
 ├── index.ts                 # Public barrel — assemble, link, and LinkOptions
 ├── bin.ts                   # Executable entry, CLI with `as` and `ld` subcommands
 ├── elf.ts                   # Shared ELF64 constants and byte serializers
-├── relocation.ts            # Leaf: R_RISCV_* constants, RelocationSpec, InputRelocation
+├── relocation.ts            # Leaf: relocation constants/types; BRANCH/JAL values are private
 ├── utils/
 │   ├── align.ts             # Generic byte-alignment helper
 │   ├── bytes.ts             # Little-endian integer serializers and decoders
@@ -300,7 +301,7 @@ The current layout is deliberate:
 
 ---
 
-## 5. Public API and streaming contract
+## 5. Public API and generator contracts
 
 `src/index.ts` exposes two named functions, `assemble` and `link`, plus the
 `LinkOptions` type.
@@ -322,7 +323,9 @@ async function* assemble(
 - The **library never reads stdin**.
 
 `link` is also a direct async generator over object-file paths and/or in-memory
-ET_REL bytes and emits an ELF64 ET_EXEC executable:
+ET_REL bytes and emits an ELF64 ET_EXEC executable. It buffers the complete
+executable and yields exactly one `Uint8Array`; unlike the assembler, its output
+is not streamed incrementally:
 
 ```ts
 async function* link(
@@ -345,7 +348,8 @@ In-memory objects receive `memory[index]` diagnostic labels based on their input
 position. Inputs are validated when iteration starts; an empty array means no
 input, and singleton non-array inputs are rejected. `LinkOptions` covers the entry
 symbol, `.text`/`.data` base addresses, `--defsym` definitions, an optional
-linker script, and `allowUndefined`.
+linker script, and `allowUndefined`. If the selected entry symbol is not found,
+the executable entry address falls back to `textStart`.
 
 In-memory input copies retained content section bytes, while path input uses
 random-access positional file ranges rather than loading the file as one
@@ -369,7 +373,10 @@ type AssembleOptions = Readonly<{
 ```
 
 - `defsym` — absolute `symbol=value` definitions, parsed once during layout.
-- `marchAttr` — emit the optional `.riscv.attributes` section when `true`.
+- `marchAttr` — emit the optional `.riscv.attributes` section; defaults to `true`,
+  and `false` disables attributes. The emitted architecture is fixed at
+  `rv64i2p1_m2p0`, plus `c2p0` for compressed code, with 16-byte stack alignment;
+  it is not derived from the `-march` restriction.
 - `extensions` — allowed ISA extension atoms. `null`/absent means unrestricted;
   otherwise every instruction's `requires` must be a subset.
 
@@ -390,6 +397,8 @@ type SectionInfo = Readonly<{
   size: number;
   alignment: number;
   relocations: readonly RelocationSpec[];
+  flags: string | null;
+  sectionType: string | null;
 }>;
 
 type LayoutSummary = Readonly<{
@@ -417,7 +426,8 @@ metadata without address arithmetic. It:
 - Binds labels to the address of the statement they are attached to.
 - Records referenced-only names as undefined globals.
 - Accumulates per-section size, alignment, and relocations.
-- Detects compressed instructions and floors `.text` alignment at 2.
+- Tracks compressed statements and computes section alignment. `.text` defaults
+  to 4-byte alignment; other sections default to 8-byte alignment.
 - Merges `--defsym` last. A defsym may fill a referenced-only name, but a
   defsym that collides with a **defined source label is an error**.
 
@@ -432,7 +442,8 @@ names.
 export async function* encode(
   statements: AsyncIterable<Statement>,
   symbols: ReadonlyMap<string, number>,
-  noBitsSections: ReadonlySet<string> = new Set()
+  noBitsSections: ReadonlySet<string> = new Set(),
+  executableSections: ReadonlySet<string> = new Set([TEXT_SECTION])
 ): AsyncGenerator<SectionChunk, void>;
 
 type SectionChunk = Readonly<{ section: string; bytes: Uint8Array }>;
@@ -449,6 +460,8 @@ type SectionChunk = Readonly<{ section: string; bytes: Uint8Array }>;
   land in a non-`.text` section are emitted into that section, not `.text`.
 - Statements in a NOBITS section (`noBitsSections`) are skipped so their bytes
   are never materialized.
+- Alignment padding uses `nop`/`c.nop` in `executableSections` and zero bytes
+  elsewhere. `assemble()` derives this set from each section's effective flags.
 - Symbol operands reach the encoder as `0` placeholders; the corresponding
   `RelocationSpec` is emitted in the matching `.rela.<section>` section.
 
@@ -502,13 +515,14 @@ Memory footprint:
 
 ### CLI input/output
 
-- The assembler CLI calls public `assemble` from `#index`; it owns no
+- The assembler CLI calls public `assemble` from `#assemble`; it owns no
   symbol-table, encoding, ELF, or defsym logic.
 - **stdin is supported**: with no file arguments, or with `-` among them, the
   CLI reads stdin as text and passes the string to `assemble`. The library
   itself never reads stdin.
-- `-o -` writes the ELF object to stdout; otherwise output is streamed to the
-  file via `pipeline(Readable.from(bytes), createWriteStream(path))`.
+- `-o -` writes the ELF object to stdout. File output is streamed to a sibling
+  temporary path and renamed on success; a failed assembly removes the staging
+  file without truncating an existing output.
 
 ---
 
@@ -542,9 +556,10 @@ type InstructionSignature = {
   readonly sourceSignature: readonly ('register' | 'number' | 'address' | 'csr')[];
   readonly encoderSignature: readonly (
     | { readonly type: 'constant'; readonly value: number }
+    | { readonly type: 'generatedLabel'; readonly sourceOperand: number }
     | { readonly type: 'register'; readonly sourceOperand: number }
     | { readonly type: 'csr'; readonly sourceOperand: number }
-    | { readonly type: 'number'; readonly sourceOperand: number }
+    | { readonly type: 'number'; readonly sourceOperand: number; readonly relocationType?: number }
     | {
         readonly type: 'numberPart';
         readonly sourceOperand: number;
@@ -562,8 +577,23 @@ type InstructionSignature = {
           | 'offsetLow'
           | 'branchOffsetHigh'
           | 'branchOffsetLow'
-          | 'jumpOffset';
+          | 'jumpOffset'
+          | 'cOffsetHiWord'
+          | 'cOffsetLoWord'
+          | 'cOffsetHiDouble'
+          | 'cOffsetLoDouble'
+          | 'cOffsetSpWord'
+          | 'cOffsetSpDouble'
+          | 'cOffsetSpWordHi'
+          | 'cOffsetSpWordLo'
+          | 'cOffsetSpDoubleHi'
+          | 'cOffsetSpDoubleLo'
+          | 'cStackAdjustHi'
+          | 'cStackAdjustLo'
+          | 'cBranchOffsetHigh'
+          | 'cBranchOffsetLow';
         readonly relative: boolean;
+        readonly relocationType?: number;
       }
   )[];
 };
@@ -572,7 +602,10 @@ type InstructionSignature = {
 - `sourceSignature` describes what each source operand means; `encoderSignature`
   maps encoder arguments to operands or constants.
 - `addressPart` distributes address/branch/jump bits to scattered immediate
-  fields.
+  fields, including compressed-instruction stack, offset, and branch fields.
+- `generatedLabel` creates the synthetic local label used by PC-relative
+  pseudo-instruction expansions. `relocationType` overrides the inferred
+  relocation on `number` and `address` arguments.
 - `'csr'` resolves a CSR name via `CSR_NAMES` or a numeric address (0–4095).
   CSR names are accepted **only** in the CSR slot of `csrr*`; the same text
   elsewhere is an ordinary symbol. `csrrw`/`csrrs`/`csrrc` source order is
@@ -580,9 +613,8 @@ type InstructionSignature = {
 - No privilege or accessibility checking is performed.
 - `numberPart` declares one field of an immediate split across several encoder
   arguments. `signed` is required (c.li's imm[5:0] is signed, c.slli's shamt is
-  unsigned); all fields sharing one source operand must agree. `nonzero` (the
-  only optional metadata field) marks a reserved zero encoding (c.lui,
-  c.addi4spn).
+  unsigned); all fields sharing one source operand must agree. `nonzero` marks
+  a reserved zero encoding (c.lui, c.addi4spn).
 
 ### Byte-quantity naming
 
@@ -603,7 +635,7 @@ encoded instruction). **`length` is reserved for element counts** — JavaScript
 
 ### `-march` enforcement
 
-- `-march=VALUE` string parsing and validation live in `src/bin.ts`:
+- `-march=VALUE` string parsing and validation live in `src/assemble/bin.ts`:
   - `parseMarch` expands gas implications (`g` → `i,m,a,f,d,zicsr,zifencei`;
     `d` → `f`; the `rv64`/`rv32` prefix always implies `i`), strips version
     digits, and accepts compact and underscore forms.
@@ -702,7 +734,7 @@ Data directives:
 - `.byte`, `.half`/`.short`/`.2byte`, `.word`/`.long`/`.4byte`,
   `.dword`/`.quad`/`.8byte`.
 - `.string`/`.asciz` (quoted, NUL-terminated).
-- `.zero`/`.space`.
+- `.zero`/`.space` (optional `fill` parsed but not applied).
 - `.align`/`.p2align` (power-of-two exponent; `.align 0` is a no-op),
   `.balign` (byte boundary). `maxSkip` is honored. Padding is `nop` (and at most
   one `c.nop`) in any **executable** section (`.text` or a custom section
@@ -724,11 +756,13 @@ rejected with a line number.
 
 ### Labels and symbols
 
-- Definition: `digits` (numeric local label) or
+- Definition: a unique digit-only label or
   `[A-Za-z_.$][A-Za-z0-9_.$]*`, followed by `:`.
-- Reference: identifier, numeric local reference `\d+[bf]`, or `.` (current
-  location).
-- Labels are case-sensitive; duplicate definitions are errors.
+- Reference: identifier, a `\d+[bf]`-shaped symbol name, or `.` (current
+  location). Numeric `b`/`f` references are ordinary symbols: they do not
+  resolve directionally to the nearest numeric label.
+- Labels are case-sensitive; duplicate definitions, including repeated
+  digit-only labels, are errors.
 - Data operands accept `symbol` and `symbol±constant`; `symbol±constant` is
   also accepted in address operands.
 
@@ -749,14 +783,17 @@ rejected with a line number.
 | ---------------------- | ----- |
 | `R_RISCV_32`           | 1     |
 | `R_RISCV_64`           | 2     |
-| `R_RISCV_BRANCH`       | 16    |
-| `R_RISCV_JAL`          | 17    |
 | `R_RISCV_PCREL_HI20`   | 23    |
 | `R_RISCV_PCREL_LO12_I` | 24    |
 | `R_RISCV_PCREL_LO12_S` | 25    |
 | `R_RISCV_HI20`         | 26    |
 | `R_RISCV_LO12_I`       | 27    |
 | `R_RISCV_LO12_S`       | 28    |
+
+`R_RISCV_BRANCH` (16) and `R_RISCV_JAL` (17) are module-private numeric
+constants used through `ADDRESS_PART_RELOCATION`, not exports. The module also
+exports `OPERATOR_RELOCATION`, `ADDRESS_PART_RELOCATION`, `RelocationSpec`, and
+`InputRelocation`.
 
 - `%hi` → `R_RISCV_HI20` (U-type only).
 - `%lo` → `R_RISCV_LO12_I` or `_S` (I/S-type only).
@@ -765,8 +802,8 @@ rejected with a line number.
 - Symbolic branches/jumps → `R_RISCV_BRANCH` / `R_RISCV_JAL`.
 - `lui`/`auipc` default to `R_RISCV_HI20`; other numeric operands default to
   `R_RISCV_LO12_I`.
-- Relocations are collected per content section and emitted as RELA in
-  `.rela.text`, `.rela.data`, `.rela.rodata`. `.bss` has none.
+- Relocations are collected per content section and emitted as RELA in a
+  matching `.rela.<section>` for every section that needs one. `.bss` has none.
 
 ### Errors
 
@@ -791,13 +828,10 @@ The assembler interface is GNU-as-like.
   unrestricted).
 - `--defsym <symbol=value>` — repeatable nonnegative absolute symbol.
 - `--mno-relax` — **required**; relaxation is unimplemented.
-- `--mrelax` — rejected.
-- `--march-attr` — emit `.riscv.attributes`.
-- `--mno-arch-attr` — accepted no-op default.
+- `--march-attr` — emit `.riscv.attributes` (accepted no-op default).
+- `--mno-arch-attr` — do not emit `.riscv.attributes`.
 - `--mno-csr-check` — accepted no-op default.
-- `--mcsr-check` — rejected (CSR checking is unimplemented).
 - `--mlittle-endian`, `--fno-pic` — accepted no-op defaults.
-- `--mbig-endian` — rejected.
 - `--target-help` — print RISC-V target options and exit 0.
 - `--version` / `-version` — print version and exit 0.
 - `--help` — print help and exit 0.
@@ -812,8 +846,7 @@ Exit status is `0` on success (including help/version/target-help) and `1` on
 invalid options, assembly errors, or unsupported features.
 
 Unregistered options (e.g. `-I`, `-g`, `--fpic`) are rejected by Commander as
-unknown options. `assertValidCliOptions` enforces `-mno-relax` and rejects
-explicit relaxation, CSR-checking, and big-endian requests.
+unknown options. `assertValidCliOptions` enforces `-mno-relax`.
 
 ### `ld`
 
@@ -852,8 +885,8 @@ as orphans using conventional placement.
   `noUnusedParameters`, `verbatimModuleSyntax`.
 - **`type` aliases preferred** over `interface`.
 - **`any` is banned globally.**
-- **Required metadata fields only.** The single allowed optional metadata field
-  is `numberPart.nonzero`.
+- **Prefer required metadata fields.** Optional instruction metadata is limited
+  to `numberPart.nonzero` and `relocationType` overrides on `number`/`address`.
 - Prefer `ReadonlyMap`/`ReadonlySet` and `Readonly<{...}>` over mutable or
   `Readonly<Record<...>>` lookup tables.
 
@@ -903,11 +936,18 @@ as orphans using conventional placement.
 - Parse user-facing strings at the CLI boundary; library APIs take typed
   structures.
 - Design CLI flags for gas compatibility. Match gas's per-feature defaults where
-  they exist: `--march-attr` emits `.riscv.attributes` by default; `--mcsr-check`
-  is rejected (gas never implements it). When a feature has a binary pair,
-  follow whichever side gas enables.
-- Reject explicitly-requested unimplemented features **loudly**. Never silently
-  ignore a flag that would be meaningless.
+  they exist: `--march-attr` emits `.riscv.attributes` by default. When a feature
+  has a binary pair, follow whichever side gas enables.
+- Do not register an unsupported non-default option merely to reject it. Leave
+  such options unregistered and undocumented so Commander reports them as
+  unknown; matching the GNU default already provides the supported behavior.
+- Required overrides remain appropriate when omission would silently select an
+  unsupported GNU default, as with `--mno-relax`. Accepted no-op flags may select
+  an already-supported GNU default, but never silently accept a flag that would
+  request unimplemented behavior.
+- Public library defaults for behavior shared with the CLI must match the CLI
+  and GNU defaults; for example, `assemble()` emits `.riscv.attributes` unless
+  `marchAttr` is `false`.
 - Do not add dependencies without need.
 
 ### Dependencies
@@ -939,7 +979,7 @@ TypeScript, `@types/node`, rolldown and its dts plugin.
   `{ exitCode, stdout, stderr, stdoutBytes }`. Spawn `process.execPath`, not
   `npx`: on Windows `npx` is `npx.cmd`, which `spawn` cannot resolve without a
   shell.
-- Use `tempDir()` for file-creating tests.
+- Use `mkdtemp(join(tmpdir(), ...))` for file-creating tests.
 - **Add a regression test for every bug fixed.**
 - Do not add tests for trivial lookup tables; cover them through behavior.
 
@@ -954,6 +994,8 @@ npm run build
   → esbuild src/index.ts src/bin.ts --splitting --sourcemap=external
 ```
 
+- `npm pack` and `npm publish` run `prepack`, which runs `npm run build` so
+  generated output cannot be stale.
 - Declaration bundling uses `rolldown-plugin-dts` (Oxc generator), not the
   TypeScript compiler API.
 - The build emits `dist/index.d.ts` and its map, plus the shared bundle chunks
@@ -965,8 +1007,14 @@ npm run build
 ```json
 {
   "exports": {
-    ".": { "types": "./dist/index.d.ts", "import": "./dist/index.js" }
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js",
+      "default": "./dist/index.js"
+    }
   },
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
   "bin": { "risc-v-asm": "./dist/bin.js" },
   "files": ["dist", "README.md", "LICENSE"]
 }
@@ -980,24 +1028,38 @@ npm run build
 ```json
 {
   "imports": {
-    "#index": { "@risc-v-asm/source": "./src/index.ts" },
+    "#index": {
+      "@risc-v-asm/source": "./src/index.ts",
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    },
     "#assemble": { "@risc-v-asm/source": "./src/assemble/index.ts" },
+    "#assemble/bin": { "@risc-v-asm/source": "./src/assemble/bin.ts" },
     "#assemble/encode": { "@risc-v-asm/source": "./src/assemble/encode/index.ts" },
+    "#assemble/instructions": {
+      "@risc-v-asm/source": "./src/assemble/instructions/index.ts"
+    },
     "#assemble/parse": { "@risc-v-asm/source": "./src/assemble/parse/index.ts" },
-    "#assemble/instructions": { "@risc-v-asm/source": "./src/assemble/instructions/index.ts" },
     "#assemble/elf": { "@risc-v-asm/source": "./src/assemble/elf.ts" },
     "#assemble/layout": { "@risc-v-asm/source": "./src/assemble/layout.ts" },
     "#assemble/source": { "@risc-v-asm/source": "./src/assemble/source.ts" },
+    "#package.json": {
+      "@risc-v-asm/source": "./package.json",
+      "default": "./package.json"
+    },
+    "#relocation": { "@risc-v-asm/source": "./src/relocation.ts" },
     "#elf": { "@risc-v-asm/source": "./src/elf.ts" },
     "#link": { "@risc-v-asm/source": "./src/link/index.ts" },
-    "#link/elf": { "@risc-v-asm/source": "./src/link/elf/index.ts" },
-    "#link/script": { "@risc-v-asm/source": "./src/link/script/index.ts" },
+    "#link/bin": { "@risc-v-asm/source": "./src/link/bin.ts" },
     "#link/source": { "@risc-v-asm/source": "./src/link/source.ts" },
-    "#link/resolve-symbols": { "@risc-v-asm/source": "./src/link/resolve-symbols.ts" },
+    "#link/elf": { "@risc-v-asm/source": "./src/link/elf/index.ts" },
+    "#link/resolve-symbols": {
+      "@risc-v-asm/source": "./src/link/resolve-symbols.ts"
+    },
     "#link/placement": { "@risc-v-asm/source": "./src/link/placement.ts" },
+    "#link/script": { "@risc-v-asm/source": "./src/link/script/index.ts" },
     "#link/relocate": { "@risc-v-asm/source": "./src/link/relocate.ts" },
-    "#package.json": { "@risc-v-asm/source": "./package.json", "default": "./package.json" },
-    "#*": { "@risc-v-asm/source": "./src/*.ts" }
+    "#utils/*": { "@risc-v-asm/source": "./src/utils/*.ts" }
   }
 }
 ```
