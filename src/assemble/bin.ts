@@ -287,23 +287,14 @@ const stdinText = async (): Promise<string> => {
 };
 
 /**
- * Reject unsupported defaults unless their supported overrides were selected.
+ * Require the explicit override for unimplemented linker relaxation.
  *
  * @param options - Parsed CLI options.
- * @throws Error for the first unsupported default that lacks an explicit override.
+ * @throws Error unless `--mno-relax` is present.
  */
 const assertValidCliOptions = (options: Parameters<typeof runAssemble>[1]): void => {
-  if (options.mrelax) {
-    throw new Error('Linker relaxation is not implemented; use -mno-relax');
-  }
   if (!options.mnoRelax) {
     throw new Error('Linker relaxation is not implemented; use -mno-relax');
-  }
-  if (options.mcsrCheck) {
-    throw new Error('CSR checking is not implemented; use -mno-csr-check');
-  }
-  if (options.mbigEndian) {
-    throw new Error('Big-endian output is not implemented; use -mlittle-endian');
   }
 };
 
@@ -319,14 +310,11 @@ const runAssemble = async (
   files: readonly string[],
   options: Readonly<{
     output: string;
-    mrelax?: boolean;
     mnoRelax?: boolean;
     march?: string;
     marchAttr: boolean;
     mnoArchAttr?: boolean;
-    mcsrCheck?: boolean;
     mnoCsrCheck?: boolean;
-    mbigEndian?: boolean;
     defsym: string[];
     targetHelp?: boolean;
   }>,
@@ -403,14 +391,11 @@ export const createAsCommand = (): Command => {
     .argument('[file...]', 'assembly source files')
     .option('-o, --output <objfile>', 'output file; - writes stdout', 'a.out')
     .option('--mlittle-endian', 'little-endian output (default)')
-    .option('--mrelax', 'linker relaxation (not implemented); use --mno-relax')
     .option('--mno-relax', 'disable linker relaxation (required override)')
     .option('--march <arch>', 'set architecture (default: no restriction)')
     .option('--march-attr', 'generate ELF arch attributes (default)')
     .option('--mno-arch-attr', 'do not generate ELF arch attributes')
-    .option('--mcsr-check', 'CSR checking (not implemented); use --mno-csr-check')
     .option('--mno-csr-check', 'disable CSR checking (default)')
-    .option('--mbig-endian', 'big-endian output (not implemented); use --mlittle-endian')
     .option('--fno-pic', 'non-position-independent code (default)')
     .option('--defsym <symbol=value>', 'define an integer symbol', collect, [])
     .option('--target-help', 'print RISC-V target options')

@@ -172,15 +172,30 @@ test('as leaves an existing output file untouched when assembly fails', async ()
   assert.deepEqual((await readdir(dir)).sort(), ['mul.s', 'out.o']);
 });
 
-test('as rejects --mrelax because relaxation is unimplemented', async () => {
-  const dir = await mkdtemp(join(tmpdir(), 'risc-v-asm-cli-'));
-  const source = join(dir, 'nop.s');
-  await writeFile(source, 'nop\n');
-
-  const result = await runCli(['--mrelax', '-o', join(dir, 'out.o'), source]);
+test('as requires the explicit --mno-relax override', async () => {
+  const result = await runCommand('as', ['-o', '-'], 'nop\n');
 
   assert.equal(result.exitCode, 1);
   assert.match(result.stderr, /Linker relaxation is not implemented; use -mno-relax/);
+});
+
+test('as accepts GNU-default no-op machine options together', async () => {
+  const result = await runCli(
+    ['--mlittle-endian', '--mno-csr-check', '--fno-pic', '--march-attr', '-o', '-'],
+    'nop\n'
+  );
+
+  assert.equal(result.exitCode, 0, result.stderr);
+  assert.deepEqual(result.stdoutBytes, NOP_WITH_ATTRIBUTES_OBJECT);
+});
+
+test('as rejects unregistered unsupported machine options as unknown options', async () => {
+  for (const option of ['--mrelax', '--mcsr-check', '--mbig-endian']) {
+    const result = await runCli([option]);
+
+    assert.equal(result.exitCode, 1);
+    assert.match(result.stderr, new RegExp(`error: unknown option '${option}'`));
+  }
 });
 
 test('ld links object files into the expected executable', async () => {

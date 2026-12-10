@@ -1,17 +1,35 @@
-# risc-v-asm
+# risc-v-asm — RISC-V RV64 assembler and static linker for Node.js
 
+[![npm version](https://img.shields.io/npm/v/risc-v-asm.svg)](https://www.npmjs.com/package/risc-v-asm)
+[![Node.js >=24.2](https://img.shields.io/badge/node.js-%3E%3D24.2-339933?logo=node.js&logoColor=white)](https://nodejs.org/)
+[![License: Apache-2.0](https://img.shields.io/badge/License-Apache--2.0-blue.svg)](./LICENSE)
 [![Coverage Status](https://coveralls.io/repos/github/raymond-lam/risc-v-asm-node/badge.svg?branch=main)](https://coveralls.io/github/raymond-lam/risc-v-asm-node?branch=main)
 
-An ESM-only TypeScript library and command-line assembler and static linker for
-RISC-V (RV64). The assembler resolves labels, expands pseudo-instructions, emits
+`risc-v-asm` is a RISC-V RV64 assembler and static linker for Node.js, written in
+TypeScript and available to JavaScript and TypeScript as an ESM-only library. It
+provides GNU as/ld-style CLIs and streaming APIs, with no required system RISC-V
+toolchain. The assembler resolves labels, expands pseudo-instructions, emits
 per-section relocations, and writes **ELF64 ET_REL** object files. The linker
 combines those objects, resolves symbols, applies relocations, and writes static
 **ELF64 ET_EXEC** executables.
 
-The instruction table covers **975 mnemonics** across I, M, A, F, D, Q, Zfh, Zfa,
-Zfhmin, C, Zba, Zbb, Zbc, Zbkb, Zbkx, Zbs, Zabha, Zacas, Zicsr, Zifencei, Zcb,
-Zcmp, Zcmop, Zcmt, Zicond, Zimop, Zicbo, Zicfiss, Zawrs, Zalasr, Zk*, Zv*
-(vector), H, and V.
+## Features
+
+- **975 instruction mnemonics** across RV64I and the M, A, F, D, Q, C, H, V,
+  `Z*`, and `S*` extension families, including compressed, bit-manipulation,
+  crypto, and vector instructions.
+- **ELF64 objects and static executables**, including per-section relocations,
+  local/global symbols, full-width `bigint` addresses, ET_REL object output, and
+  ET_EXEC static linking.
+- **Streaming JavaScript and TypeScript APIs** for assembling source and linking
+  object files or in-memory objects.
+- **Multi-section assembly** with standard and custom sections, data directives,
+  alignment, labels, and relocation operators.
+- **Pseudo-instructions** with deterministic expansion and compressed-instruction
+  support.
+- **GNU ld-style linker scripts** for a documented subset of `ENTRY`, `MEMORY`,
+  `SECTIONS`, wildcards, regions, and `NOLOAD`; full GNU compatibility is not
+  claimed.
 
 The tools intentionally omit linker relaxation, dynamic linking, shared-library
 output, debug information, general expression evaluation, and CSR
@@ -33,6 +51,27 @@ npm install risc-v-asm
 
 The CLI is available as `risc-v-asm` (via `npx`, a local `node_modules/.bin`, or
 a global install).
+
+## CLI Quick start
+
+Create `program.s`:
+
+```asm
+.section .text
+.globl _start
+_start:
+  li a0, 42
+  ret
+```
+
+Assemble it into an ELF64 ET_REL object, then link a static ELF64 ET_EXEC
+executable. The assembler requires `--mno-relax` because linker relaxation is not
+implemented.
+
+```sh
+npx risc-v-asm as --mno-relax -o program.o program.s
+npx risc-v-asm ld -o program program.o
+```
 
 ---
 
@@ -91,11 +130,6 @@ redundant no-op; use `--mno-arch-attr` to omit the section.
 
 ### Unsupported options
 
-- `-mrelax` — rejected; linker relaxation is not implemented, so `-mno-relax`
-  is required on every invocation.
-- `--mcsr-check` — rejected; CSR checking is not implemented (CSR **names** are
-  still resolved for encoding).
-- `--mbig-endian` — rejected.
 - Unregistered options such as `-I`, `-g`, or `--fpic` are rejected as unknown
   options.
 
@@ -247,8 +281,9 @@ resolution. Unresolved references become relocations.
   `.data`/`.bss` → WA, anything else → A). Re-declarations may add attributes
   but conflicting non-empty flags or types are errors.
 
-`.text` is always emitted; other sections are emitted only when the source
-enters them, defaulting to 8-byte alignment.
+`.text`, `.data`, `.rodata`, and `.bss` are always emitted, empty when unused.
+Custom sections are emitted only when the source enters them. `.text` defaults
+to 4-byte alignment and other sections default to 8-byte alignment.
 
 #### Symbol visibility
 
@@ -422,11 +457,11 @@ starts.
 
 ### Options
 
-| Option       | Type                          | Default | Description                                             |
-| ------------ | ----------------------------- | ------- | ------------------------------------------------------- |
-| `defsym`     | `readonly string[]`           | `[]`    | `symbol=value` absolute definitions                     |
-| `marchAttr`  | `boolean`                     | `false` | Emit the `.riscv.attributes` section                    |
-| `extensions` | `ReadonlySet<string> \| null` | `null`  | Allowed ISA extension set; `null`/absent = unrestricted |
+| Option       | Type                          | Default | Description                                               |
+| ------------ | ----------------------------- | ------- | --------------------------------------------------------- |
+| `defsym`     | `readonly string[]`           | `[]`    | `symbol=value` absolute definitions                       |
+| `marchAttr`  | `boolean`                     | `true`  | Emit the `.riscv.attributes` section; `false` disables it |
+| `extensions` | `ReadonlySet<string> \| null` | `null`  | Allowed ISA extension set; `null`/absent = unrestricted   |
 
 `AssembleOptions` is not itself exported.
 
@@ -461,7 +496,7 @@ import { assemble } from 'risc-v-asm';
 const object = assemble(['startup.s', 'main.s'], {
   defsym: ['stack_top=0x8001_0000'],
   extensions: new Set(['i', 'm']),
-  marchAttr: true,
+  marchAttr: false,
 });
 for await (const chunk of object) process.stdout.write(chunk);
 ```
@@ -535,6 +570,12 @@ The same linker-script subset and limitations documented for the CLI apply to
 conversion; the library accepts structured maps, addresses, and script text.
 
 ---
+
+## References
+
+- [RISC-V technical specifications](https://riscv.org/technical/specifications/)
+- [RISC-V ELF psABI](https://github.com/riscv-non-isa/riscv-elf-psabi-doc)
+- [RISC-V opcode encodings](https://github.com/riscv/riscv-opcodes)
 
 ## License
 

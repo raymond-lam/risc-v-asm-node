@@ -49,15 +49,15 @@ const NOP_SOURCE = 'nop\n';
 
 test('assemble streams the ELF header first and emits the exact object', async () => {
   const chunks: Uint8Array[] = [];
-  for await (const chunk of assemble(NOP_SOURCE)) chunks.push(chunk);
+  for await (const chunk of assemble(NOP_SOURCE, { marchAttr: false })) chunks.push(chunk);
 
   assert.ok(chunks.length > 1, 'expected a header chunk followed by section chunks');
   assert.equal(chunks[0]?.length, ELF64_EHDR_SIZE, 'first chunk must be the ELF header');
-  assert.deepEqual(await collectBytes(assemble(NOP_SOURCE)), NOP_OBJECT);
+  assert.deepEqual(await collectBytes(assemble(NOP_SOURCE, { marchAttr: false })), NOP_OBJECT);
 });
 
 test('assemble routes every section payload to its own file offset', async () => {
-  const object = await collectBytes(assemble(SECTIONS_SOURCE));
+  const object = await collectBytes(assemble(SECTIONS_SOURCE, { marchAttr: false }));
 
   assert.deepEqual(object, SECTIONS_OBJECT);
   // `.bss` declares 8 bytes but contributes no file bytes, so the object is
@@ -66,7 +66,7 @@ test('assemble routes every section payload to its own file offset', async () =>
 });
 
 test('assemble emits per-section RELA entries and a local-before-global symtab', async () => {
-  const object = await collectBytes(assemble(RELOCS_SOURCE));
+  const object = await collectBytes(assemble(RELOCS_SOURCE, { marchAttr: false }));
 
   assert.deepEqual(object, RELOCS_OBJECT);
   // HI20, LO12_I, BRANCH, and JAL relocations each occupy one 24-byte entry.
@@ -80,29 +80,31 @@ test('assemble resolves labels across multiple input files', async () => {
   await writeFile(first, '.text\n  jal x0, other\n');
   await writeFile(second, '.text\nother:\n  nop\n');
 
-  assert.deepEqual(await collectBytes(assemble([first, second])), MULTI_FILE_OBJECT);
+  assert.deepEqual(
+    await collectBytes(assemble([first, second], { marchAttr: false })),
+    MULTI_FILE_OBJECT
+  );
 });
 
 test('assemble emits --defsym definitions as absolute globals', async () => {
-  const object = await collectBytes(assemble('.text\n  nop\n', { defsym: ['abs=0x1234'] }));
+  const object = await collectBytes(
+    assemble('.text\n  nop\n', { defsym: ['abs=0x1234'], marchAttr: false })
+  );
 
   assert.deepEqual(object, DEFSYM_OBJECT);
 });
 
 test('assemble sets EF_RISCV_RVC and 2-byte text alignment for compressed code', async () => {
-  const object = await collectBytes(assemble(COMPRESSED_SOURCE));
+  const object = await collectBytes(assemble(COMPRESSED_SOURCE, { marchAttr: false }));
 
   assert.deepEqual(object, COMPRESSED_OBJECT);
   // c.nop then c.li x1, 5: four bytes of compressed instructions.
   assert.equal(object.length, 662);
 });
 
-test('assemble appends .riscv.attributes only when marchAttr is requested', async () => {
-  assert.deepEqual(await collectBytes(assemble(NOP_SOURCE)), NOP_OBJECT);
-  assert.deepEqual(
-    await collectBytes(assemble(NOP_SOURCE, { marchAttr: true })),
-    NOP_WITH_ATTRIBUTES_OBJECT
-  );
+test('assemble emits .riscv.attributes by default and omits them when disabled', async () => {
+  assert.deepEqual(await collectBytes(assemble(NOP_SOURCE)), NOP_WITH_ATTRIBUTES_OBJECT);
+  assert.deepEqual(await collectBytes(assemble(NOP_SOURCE, { marchAttr: false })), NOP_OBJECT);
 });
 
 test('assemble rejects an instruction whose extension is not enabled', async () => {
