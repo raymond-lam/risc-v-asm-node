@@ -150,3 +150,23 @@ test('encode rejects an encoder result whose size disagrees with placement', asy
     /encode\.test:1: encoder produced 4 byte\(s\) but the statements pass sized it as 2/
   );
 });
+
+test('encode keeps 64-bit li immediates exact end to end', async () => {
+  const li = (value: string, size: number): Statement => ({
+    ...placement('.text', size),
+    kind: 'instruction',
+    mnemonic: 'li',
+    operands: [],
+    signature: INSTRUCTION_MAP.get('li')!.signatures[0]!,
+    modifiedOperands: ['x1', value],
+    references: [],
+  });
+
+  // 0xffffffffffffffff normalizes to -1: addi x1, x0, -1.
+  const narrow = await collect([li('0xffffffffffffffff', 4)]);
+  assert.deepEqual(narrow[0]!.bytes, Uint8Array.from([0x93, 0x00, 0xf0, 0xff]));
+
+  // Above 2^53 the immediate must not round through a JavaScript number.
+  const wide = await collect([li('0x7fffffffffffffff', 44)]);
+  assert.deepEqual(wide[0]!.bytes, INSTRUCTION_MAP.get('li')!.encode(1, 0x7fffffff, 0xffffffff));
+});

@@ -135,7 +135,8 @@ redundant no-op; use `--mno-arch-attr` to omit the section.
 
 ### Exit status
 
-- **0** — success, including `--help`, `--version`, and `--target-help`.
+- **0** — success, including `--help`, `--version`, `--target-help`, and a
+  stdout reader that closes early (such as `… | head`).
 - **1** — invalid options, assembly errors, or unsupported features.
 
 ### Examples
@@ -303,9 +304,10 @@ before or after the definition.
   is a no-op.
 - `.balign <n>` — pad to an `<n>`-byte boundary.
 
-Alignment directives accept an optional fill value and maximum skip; the
-maximum skip is honored. Padding is `nop` (plus at most one `c.nop`) in `.text`
-and zero bytes in data sections.
+Alignment directives accept an optional fill value and maximum skip. The
+maximum skip is honored; the fill value is parsed but not applied. Padding is
+`nop` (plus at most one `c.nop`) in executable sections — `.text` and any
+custom section declared with the `x` flag — and zero bytes elsewhere.
 
 Data directives are allowed in `.text` (they emit literal bytes). In `.bss`,
 only `.zero`/`.space`, alignment directives, `.globl`/`.global`, and section
@@ -377,7 +379,13 @@ lui  x1, %hi(base)
 addi x1, x1, %lo(base)
 ```
 
-Using an operator on an incompatible instruction is an error.
+An operator written in a field that cannot carry it is an error: `%hi` and
+`%pcrel_hi` are U-type only, and `%lo`/`%pcrel_lo` may not be used with a
+U-type instruction (`lui`, `auipc`), a branch or jump, or a compressed
+instruction. `%hi`/`%lo` over an integer literal (`lui x1, %hi(0x1234)`) is
+folded at assembly time and emits no relocation, but it is still checked
+against the field it is written in. `%pcrel_hi`/`%pcrel_lo` require a symbol: a
+PC-relative offset has no constant value.
 
 ### `li`
 
@@ -391,7 +399,8 @@ li x1, label    # ERROR
 
 It emits a single 4-byte `addi` when the value fits a 12-bit signed immediate;
 larger values expand to a deterministic `addi`/`slli` sequence, up to 44 bytes
-for 64-bit immediates.
+for 64-bit immediates. The immediate may be any signed or unsigned 64-bit value
+(`-2^63` through `2^64-1`); wider values are rejected.
 
 ---
 
@@ -570,6 +579,14 @@ The same linker-script subset and limitations documented for the CLI apply to
 conversion; the library accepts structured maps, addresses, and script text.
 
 ---
+
+## Contributing
+
+See [`CONTRIBUTING.md`](./CONTRIBUTING.md) for the development setup, the
+validation commands (`npm run check` is the gate), and the pull-request
+workflow. [`AGENTS.md`](./AGENTS.md) documents the module boundaries, export
+rules, and instruction-registry conventions that changes are expected to
+follow.
 
 ## References
 

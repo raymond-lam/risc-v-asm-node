@@ -249,6 +249,12 @@ const expectedLi = (rd: number, value: bigint): Uint8Array => {
   return concat(...instructions);
 };
 
+/** Split a 64-bit value into the unsigned 32-bit halves `encodeLi` takes. */
+const liHalves = (value: bigint): [number, number] => [
+  Number(BigInt.asUintN(32, value >> 32n)),
+  Number(BigInt.asUintN(32, value)),
+];
+
 test('li handles RV64 boundaries with the specified generic expansion', () => {
   const values = [
     0n,
@@ -263,11 +269,20 @@ test('li handles RV64 boundaries with the specified generic expansion', () => {
     -0x8000_0000n,
     -0x8000_0001n,
     0x7fff_ffff_ffff_ffffn,
+    0xffff_ffff_ffff_ffffn,
     -0x8000_0000_0000_0000n,
   ];
   for (const value of values) {
-    assertBytes(encodeLi(9, value), expectedLi(9, value));
+    assertBytes(encodeLi(9, ...liHalves(value)), expectedLi(9, value));
   }
+});
+
+test('li keeps full 64-bit precision for values above 2^53', () => {
+  // 2^63-1 rounds up to 2^63 as a JavaScript number, so a lossy path would
+  // silently emit 0x8000_0000_0000_0000 instead.
+  const max = 0x7fff_ffff_ffff_ffffn;
+  assertBytes(encodeLi(9, ...liHalves(max)), expectedLi(9, max));
+  assert.notDeepEqual(encodeLi(9, ...liHalves(max)), expectedLi(9, 0x8000_0000_0000_0000n));
 });
 
 test('sext.w remains the RV64 addiw alias', async () => {

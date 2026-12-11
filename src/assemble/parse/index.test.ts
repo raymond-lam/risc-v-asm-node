@@ -394,6 +394,64 @@ test('symbol references are collected and encoder operands receive zero placehol
   assert.deepEqual(instructionAt(statements, 2).modifiedOperands, ['x3', 'x3', '0']);
 });
 
+test('operator relocations follow the field family they are written in', async () => {
+  const statements = await collect([
+    'lui x1, %hi(x)',
+    'auipc x1, %pcrel_hi(x)',
+    'lw x1, %lo(x)(x2)',
+    'sw x1, %lo(x)(x2)',
+    'lw x1, %pcrel_lo(x)(x2)',
+    'sw x1, %pcrel_lo(x)(x2)',
+  ]);
+  // %hi/%pcrel_hi are U-type only; %lo/%pcrel_lo pick _I or _S from the field.
+  const expected = [26, 23, 27, 28, 24, 25];
+  expected.forEach((type, index) => {
+    const relocations: readonly Readonly<{ type: number }>[] = instructionAt(
+      statements,
+      index
+    ).relocations;
+    assert.equal(relocations.length, 1);
+    assert.equal(relocations[0]?.type, type);
+  });
+});
+
+test('relocation operators are rejected in formats that cannot carry them', async () => {
+  const cases: readonly [string, RegExp][] = [
+    ['addi x1, x0, %hi(x)', /%hi operator used in non-U-type instruction "addi" at line 1/],
+    ['lw x1, %hi(x)(x2)', /%hi operator used in non-U-type instruction "lw" at line 1/],
+    ['jal x1, %lo(x)', /%lo operator used in non-I\/S-type instruction "jal" at line 1/],
+    ['beq x1, x2, %pcrel_hi(x)', /non-U-type instruction "beq"/],
+    ['lui x1, %lo(x)', /%lo operator used in non-I\/S-type instruction "lui" at line 1/],
+    ['c.li a0, %lo(x)', /%lo operator used in non-I\/S-type instruction "c\.li" at line 1/],
+  ];
+  for (const [source, expected] of cases) await assert.rejects(collect([source]), expected);
+});
+
+test('a bare operator operand is not split as offset(base)', async () => {
+  // `%lo(x)` ends in `)`, but the parenthesized part names a symbol, not a base.
+  await assert.rejects(collect(['jal x1, %lo(x)']), /%lo operator used in non-I\/S-type/);
+  const statements = await collect(['jal x1, target']);
+  assert.deepEqual(instructionAt(statements, 0).relocations, [
+    { offset: 0, section: '.text', type: 17, symbolName: 'target', addend: 0 },
+  ]);
+});
+
+test('li sizes 64-bit immediates consistently with its encoder', async () => {
+  const statements = await collect(['li x1, 0xffffffffffffffff', 'li x1, 0x7fffffffffffffff']);
+  // 0xffffffffffffffff normalizes to -1, so it is the 4-byte addi form.
+  assert.equal(instructionAt(statements, 0).size, 4);
+  assert.equal(instructionAt(statements, 1).size, 44);
+
+  await assert.rejects(
+    collect(['li x1, 0x10000000000000000']),
+    /li immediate 0x10000000000000000 at line 1 is outside the 64-bit range/
+  );
+  await assert.rejects(
+    collect(['li x1, -0x8000000000000001']),
+    /li immediate -0x8000000000000001 at line 1 is outside the 64-bit range/
+  );
+});
+
 test('PC-relative pseudo-instructions define their synthetic relocation label', async () => {
   const statements = await collect(['la a0, target']);
   const la = instructionAt(statements, 0);
@@ -477,4 +535,40 @@ test('wrong operand counts, .bss instructions, and duplicate labels are rejected
   await assert.rejects(collect(['addi x1']), /Wrong number of operands/);
   await assert.rejects(collect(['.bss', 'nop']), /instructions are not allowed in \.bss/);
   await assert.rejects(collect(['same: same: nop']), /duplicate label "same"/);
+});
+
+test('operators over constants are validated but stay constant expressions', async () => {
+  await assert.rejects(collect(['jal x1, %lo(1)']), /%lo operator used in non-I\/S-type/);
+  await assert.rejects(collect(['addi x1, x0, %hi(1)']), /%hi operator used in non-U-type/);
+  await assert.rejects(collect(['lui x1, %lo(1)']), /%lo operator used in non-I\/S-type/);
+  // A PC-relative operator has no constant value, so folding it would be wrong.
+  await assert.rejects(
+    collect(['auipc x1, %pcrel_hi(0x10)']),
+    /%pcrel_hi operator requires a symbol, got "0x10"/
+  );
+  await assert.rejects(
+    collect(['lw x2, %pcrel_lo(4)(x3)']),
+    /%pcrel_lo operator requires a symbol, got "4"/
+  );
+
+  const statements = await collect(['lui x1, %hi(0x1234)', 'lw x2, %lo(4)(x3)']);
+  const lui = instructionAt(statements, 0);
+  assert.deepEqual(lui.relocations, []);
+  assert.deepEqual(lui.modifiedOperands, ['x1', '%hi(0x1234)']);
+  const load = instructionAt(statements, 1);
+  assert.deepEqual(load.relocations, []);
+  assert.deepEqual(load.modifiedOperands, ['x2', '%lo(4)(x3)']);
+});
+
+test('a numeric operand inside an operator is a constant, not a digit-only label', async () => {
+  // `1:` is a valid label in this dialect, but operator classification is
+  // lexical: an integer literal is a constant even when a digit-only label of
+  // that name exists.
+  await assert.rejects(
+    collect(['1:', 'auipc x1, %pcrel_hi(1)']),
+    /%pcrel_hi operator requires a symbol, got "1"/
+  );
+  const statements = await collect(['1:', 'lui x1, %hi(1)']);
+  assert.deepEqual(instructionAt(statements, 0).labels, ['1']);
+  assert.deepEqual(instructionAt(statements, 0).relocations, []);
 });

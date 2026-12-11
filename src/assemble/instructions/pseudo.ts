@@ -179,14 +179,21 @@ export const encodeSgtu = (rd: number, rs: number, rt: number): Uint8Array =>
 
 /**
  * Encode li rd, value for RV64.
- * For 12-bit signed values: single addi rd, x0, value.
- * Otherwise: addi rd, x0, top9_sign_extended, then five (slli rd, rd, 11;
- * addi rd, rd, chunk11_unsigned) pairs. This deterministic, non-minimal
- * expansion is 44 bytes; the signed-12-bit case is 4 bytes.
+ *
+ * The immediate arrives as two 32-bit halves because a 64-bit value cannot
+ * round-trip through a JavaScript `number`. For 12-bit signed values: single
+ * addi rd, x0, value. Otherwise: addi rd, x0, top9_sign_extended, then five
+ * (slli rd, rd, 11; addi rd, rd, chunk11_unsigned) pairs. This deterministic,
+ * non-minimal expansion is 44 bytes; the signed-12-bit case is 4 bytes.
+ *
+ * @param rd - Destination register number.
+ * @param high - Bits 63-32 of the immediate, as an unsigned 32-bit value.
+ * @param low - Bits 31-0 of the immediate, as an unsigned 32-bit value.
+ * @returns The encoded instruction bytes.
  */
-export const encodeLi = (rd: number, value: number | bigint): Uint8Array => {
-  let v = BigInt(value);
-  v = BigInt.asIntN(64, v);
+export const encodeLi = (rd: number, high: number, low: number): Uint8Array => {
+  const value = (BigInt(high >>> 0) << 32n) | BigInt(low >>> 0);
+  const v = BigInt.asIntN(64, value);
 
   // 12-bit signed immediate optimization
   if (v >= -2048n && v <= 2047n) {

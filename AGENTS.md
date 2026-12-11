@@ -5,6 +5,10 @@ It describes what the project is, how it is structured, the conventions that are
 enforced, and the design preferences that are not machine-enforced but still
 binding.
 
+> **Human contributors:** start with [`CONTRIBUTING.md`](./CONTRIBUTING.md) for
+> setup, the validation workflow, and the pull-request process. This file is the
+> detailed engineering contract that sits behind it.
+
 ---
 
 ## 1. Project purpose
@@ -561,6 +565,11 @@ type InstructionSignature = {
     | { readonly type: 'csr'; readonly sourceOperand: number }
     | { readonly type: 'number'; readonly sourceOperand: number; readonly relocationType?: number }
     | {
+        readonly type: 'wideNumber';
+        readonly sourceOperand: number;
+        readonly bits: readonly [number, number];
+      }
+    | {
         readonly type: 'numberPart';
         readonly sourceOperand: number;
         readonly bits: readonly [number, number];
@@ -615,6 +624,12 @@ type InstructionSignature = {
   arguments. `signed` is required (c.li's imm[5:0] is signed, c.slli's shamt is
   unsigned); all fields sharing one source operand must agree. `nonzero` marks
   a reserved zero encoding (c.lui, c.addi4spn).
+- `wideNumber` declares one field of a 64-bit immediate that must not pass
+  through a JavaScript `number`. It resolves the operand as a `bigint` and emits
+  bits `[low, high]` of it. `li` is the only user: it encodes the immediate as
+  two 32-bit halves, so sizing (`instructionSize`) and encoding agree at every
+  64-bit value. `li` accepts the signed-through-unsigned 64-bit range
+  (`-2^63`..`2^64-1`); anything wider is rejected while placing the statement.
 
 ### Byte-quantity naming
 
@@ -792,13 +807,32 @@ rejected with a line number.
 
 `R_RISCV_BRANCH` (16) and `R_RISCV_JAL` (17) are module-private numeric
 constants used through `ADDRESS_PART_RELOCATION`, not exports. The module also
-exports `OPERATOR_RELOCATION`, `ADDRESS_PART_RELOCATION`, `RelocationSpec`, and
-`InputRelocation`.
+exports `ADDRESS_PART_RELOCATION`, `RelocationSpec`, and `InputRelocation`.
 
-- `%hi` → `R_RISCV_HI20` (U-type only).
-- `%lo` → `R_RISCV_LO12_I` or `_S` (I/S-type only).
-- `%pcrel_hi` → `R_RISCV_PCREL_HI20` (U-type only).
-- `%pcrel_lo` → `R_RISCV_PCREL_LO12_I` or `_S` (I/S-type only).
+Operator-to-relocation selection lives in `parse/placement.ts`, where the
+instruction's immediate format is known:
+
+- `%hi` → `R_RISCV_HI20` (U-type fields only).
+- `%lo` → `R_RISCV_LO12_I` in an I-type field, `R_RISCV_LO12_S` in an S-type
+  field.
+- `%pcrel_hi` → `R_RISCV_PCREL_HI20` (U-type fields only).
+- `%pcrel_lo` → `R_RISCV_PCREL_LO12_I` in an I-type field,
+  `R_RISCV_PCREL_LO12_S` in an S-type field.
+- An operator written in a field that cannot carry it (for example `%hi` in an
+  I-type instruction, `%lo` in a branch/jump, or any operator on a compressed
+  instruction) is an error.
+- Validation is format-based, not mnemonic-paired: gas accepts `%hi` and
+  `%pcrel_hi` on either U-type instruction (`lui`, `auipc`), so this assembler
+  does too. LLVM MC is deliberately stricter here; do not follow it.
+- An operator over an integer literal (`%lo(4)`, `%hi(0x1234)`) is folded by
+  `resolveNumber` and emits no relocation, but it is still format-checked, so
+  `jal x1, %lo(1)` is rejected. `%pcrel_hi`/`%pcrel_lo` over a constant is an
+  error rather than a fold: a PC-relative offset has no constant value.
+- Operator classification is lexical: an integer literal inside an operator is
+  a constant even when a digit-only label of that name exists, because the
+  decision is made while placing the statement, without a symbol table.
+- Data directives reject relocation operators outright (`unsupported data
+operand`), so the instruction path is the only place operators are parsed.
 - Symbolic branches/jumps → `R_RISCV_BRANCH` / `R_RISCV_JAL`.
 - `lui`/`auipc` default to `R_RISCV_HI20`; other numeric operands default to
   `R_RISCV_LO12_I`.
@@ -843,7 +877,9 @@ GNU one-dash normalization covers `-oFILE`, `-march=VALUE`, `-mno-relax`,
 `-fno-pic`, `-version`, and the `-m…` boolean defaults.
 
 Exit status is `0` on success (including help/version/target-help) and `1` on
-invalid options, assembly errors, or unsupported features.
+invalid options, assembly errors, or unsupported features. A closed stdout —
+for example `risc-v-asm as -o - file | head` — is treated as a clean early exit:
+`src/bin.ts` installs a stdout `error` listener that exits `0` on `EPIPE`.
 
 Unregistered options (e.g. `-I`, `-g`, `--fpic`) are rejected by Commander as
 unknown options. `assertValidCliOptions` enforces `-mno-relax`.
@@ -926,7 +962,8 @@ as orphans using conventional placement.
   `assemble/instructions/pseudo.ts`, and `assemble/instructions/formats.ts`.
 - Brief comments for nontrivial regexes.
 - No comments that restate the obvious.
-- Keep this file and `README.md` in sync with behavior changes.
+- Keep this file, `README.md`, and `CONTRIBUTING.md` in sync with behavior
+  changes.
 
 ### Design preferences (binding, not all lint-enforced)
 

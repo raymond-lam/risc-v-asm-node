@@ -98,6 +98,23 @@ const resolveNumber = (text: string, context: EncodeContext, relative = false): 
 };
 
 /**
+ * Resolve an integer literal or symbol reference without leaving the bigint domain.
+ *
+ * `resolveNumber` converts through a JavaScript `number`, which is exact only up
+ * to 2^53. 64-bit immediates (`li`) are resolved here instead and split into
+ * fields by `wideNumber` encoder arguments.
+ *
+ * @param text - Numeric literal or symbol name.
+ * @param context - Current address and symbol table.
+ * @returns The resolved 64-bit value; unknown symbols resolve to zero.
+ */
+const resolveWideNumber = (text: string, context: EncodeContext): bigint => {
+  const literal = parseIntegerLiteral(text);
+  if (literal !== null) return literal;
+  return BigInt(context.symbols.get(text) ?? 0);
+};
+
+/**
  * Require the base register of a stack-relative compressed operand to be sp.
  *
  * @param mnemonic - Normalized mnemonic, used in the error message.
@@ -526,6 +543,20 @@ export const resolveOperands = (
         return resolveCsrName(operands[arg.sourceOperand]!, context);
       case 'number':
         return resolveNumber(operands[arg.sourceOperand]!, context);
+      case 'wideNumber': {
+        // Emit bits [low..high] of the 64-bit value; the encoder reassembles the
+        // halves so no precision is lost above 2^53.
+        const value = resolveWideNumber(operands[arg.sourceOperand]!, context);
+        const [lowBit, highBit] = arg.bits;
+        const width = highBit - lowBit + 1;
+        if (width < 1 || width > 32) {
+          throw new Error(
+            `internal metadata error: ${context.mnemonic} declares a ${width}-bit ` +
+              'wideNumber field; wideNumber fields must be 1..32 bits to fit in a number'
+          );
+        }
+        return Number(BigInt.asUintN(width, value >> BigInt(lowBit)));
+      }
       case 'numberPart': {
         // Extract bits [low..high] of a value that a compressed instruction splits
         // across several immediate fields.  Validation uses the union of every
