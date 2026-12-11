@@ -26,6 +26,22 @@ const normalizeArguments = (argv: readonly string[]): string[] =>
   });
 
 /**
+ * Treat a closed stdout as a successful early exit.
+ *
+ * `risc-v-asm as -o - file | head` closes the pipe while output is still
+ * streaming; without a listener that EPIPE arrives as an unhandled `error`
+ * event and kills the process with a stack trace.
+ */
+const exitOnClosedStdout = (): void => {
+  process.stdout.on('error', (error: NodeJS.ErrnoException) => {
+    if (error.code === 'EPIPE') {
+      process.exit(0);
+    }
+    throw error;
+  });
+};
+
+/**
  * Create the root command and attach the assembler subcommand.
  *
  * @returns The configured Commander program.
@@ -46,6 +62,7 @@ const createProgram = (): Command => {
  * @returns The process exit code.
  */
 const runCli = async (argv: readonly string[] = process.argv): Promise<number> => {
+  exitOnClosedStdout();
   const program = createProgram();
   try {
     await program.parseAsync(normalizeArguments(argv), { from: 'node' });

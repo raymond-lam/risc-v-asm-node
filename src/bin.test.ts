@@ -270,3 +270,49 @@ test('as then ld links two separately assembled files', async () => {
   assert.equal(linked.exitCode, 0, linked.stderr);
   assert.deepEqual(new Uint8Array(await readFile(executable)), LINK_CROSS_EXEC);
 });
+
+// The child's writes must fail with EPIPE after the parent closes the read end.
+// Windows pipe-close semantics differ enough that the race is not worth risking
+// a flaky CI leg; the listener itself is platform-agnostic.
+test(
+  'as exits quietly when the stdout reader goes away',
+  { skip: process.platform === 'win32' },
+  async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'risc-v-asm-epipe-'));
+    const source = join(dir, 'big.s');
+    const lines = ['.text', '.globl _start', '_start:'];
+    for (let i = 0; i < 20_000; i++) lines.push(`  addi a0, a0, ${i % 2048}`);
+    await writeFile(source, `${lines.join('\n')}\n`);
+
+    const result = await new Promise<Readonly<{ code: number | null; stderr: string }>>(
+      (resolve, reject) => {
+        const child = spawn(
+          process.execPath,
+          [
+            '--import',
+            'tsx',
+            '--conditions',
+            '@risc-v-asm/source',
+            'src/bin.ts',
+            'as',
+            '--mno-relax',
+            '-o',
+            '-',
+            source,
+          ],
+          { cwd: REPO_ROOT, stdio: ['ignore', 'pipe', 'pipe'] }
+        );
+        const err: Buffer[] = [];
+        child.stderr.on('data', (chunk: Buffer) => err.push(chunk));
+        child.on('error', reject);
+        child.on('close', (code) => resolve({ code, stderr: Buffer.concat(err).toString('utf8') }));
+        // Close the read end before the child starts writing, so every write
+        // fails with EPIPE. A consumer such as `head` does the same thing.
+        child.stdout.destroy();
+      }
+    );
+
+    assert.equal(result.code, 0, result.stderr);
+    assert.equal(result.stderr, '');
+  }
+);

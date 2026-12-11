@@ -151,9 +151,15 @@ test('li computes length from its encoder arguments at all boundaries', () => {
     [-0x123456789abcdefn, 44],
     [0x7fffffffffffffffn, 44],
     [-0x8000000000000000n, 44],
+    // Unsigned 64-bit maximum normalizes to -1, so sizing and encoding must
+    // both report the 4-byte `addi` form.
+    [0xffffffffffffffffn, 4],
   ];
   for (const [value, length] of cases) {
+    const normalized = BigInt.asIntN(64, BigInt(value));
+    const high = Number(BigInt.asUintN(32, normalized >> 32n));
+    const low = Number(BigInt.asUintN(32, normalized));
     assert.equal(instructionSize(1, value), length);
-    assert.equal(pseudo.encodeLi(1, value).length, length);
+    assert.equal(pseudo.encodeLi(1, high, low).length, length);
   }
 });

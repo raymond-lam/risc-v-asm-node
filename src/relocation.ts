@@ -59,18 +59,6 @@ export const R_RISCV_LO12_I = 27;
 /** Low absolute 12 bits in an S-type instruction. */
 export const R_RISCV_LO12_S = 28;
 
-/** Relocation type implied by a `%hi`/`%lo`/`%pcrel_*` operator.  The `_S` forms
- * apply to store-style address args, the `_I` forms to everything else. */
-export const OPERATOR_RELOCATION: ReadonlyMap<
-  string,
-  { readonly address: number; readonly number: number }
-> = new Map([
-  ['hi', { address: R_RISCV_HI20, number: R_RISCV_HI20 }],
-  ['pcrel_hi', { address: R_RISCV_PCREL_HI20, number: R_RISCV_PCREL_HI20 }],
-  ['lo', { address: R_RISCV_LO12_S, number: R_RISCV_LO12_I }],
-  ['pcrel_lo', { address: R_RISCV_PCREL_LO12_S, number: R_RISCV_PCREL_LO12_I }],
-]);
-
 /** Relocation type implied by an encoder argument's address part, when the
  * operand itself carries no operator. */
 export const ADDRESS_PART_RELOCATION: ReadonlyMap<string, number> = new Map([

@@ -27,6 +27,11 @@ export type InstructionSignature = {
     | { readonly type: 'csr'; readonly sourceOperand: number }
     | { readonly type: 'number'; readonly sourceOperand: number; readonly relocationType?: number }
     | {
+        readonly type: 'wideNumber';
+        readonly sourceOperand: number;
+        readonly bits: readonly [number, number];
+      }
+    | {
         readonly type: 'numberPart';
         readonly sourceOperand: number;
         readonly bits: readonly [number, number];
@@ -16535,14 +16540,21 @@ export const INSTRUCTION_MAP: ReadonlyMap<
     {
       requires: ['i'],
       encode: pseudo.encodeLi,
-      instructionSize: (_rd: number, value: number | bigint): number =>
-        BigInt(value) >= -2048n && BigInt(value) <= 2047n ? 4 : 44,
+      // Size and encoding must agree on the 64-bit value: `encodeLi` normalizes
+      // with `BigInt.asIntN(64)`, so sizing does too.
+      instructionSize: (_rd: number, value: number | bigint): number => {
+        const normalized = BigInt.asIntN(64, BigInt(value));
+        return normalized >= -2048n && normalized <= 2047n ? 4 : 44;
+      },
       signatures: [
         {
           sourceSignature: ['register', 'number'] as const,
           encoderSignature: [
             { type: 'register', sourceOperand: 0 },
-            { type: 'number', sourceOperand: 1 },
+            // A 64-bit immediate cannot pass through a JavaScript `number`, so
+            // `li` reads the operand as a bigint and encodes two 32-bit halves.
+            { type: 'wideNumber', sourceOperand: 1, bits: [32, 63] },
+            { type: 'wideNumber', sourceOperand: 1, bits: [0, 31] },
           ] as const,
         },
       ],

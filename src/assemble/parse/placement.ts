@@ -28,7 +28,7 @@ import {
   R_RISCV_PCREL_LO12_I,
   R_RISCV_PCREL_LO12_S,
 } from '#relocation';
-import { ADDRESS_PART_RELOCATION, OPERATOR_RELOCATION } from '#relocation';
+import { ADDRESS_PART_RELOCATION } from '#relocation';
 import type { RelocationSpec } from '#relocation';
 import { parseOperator, selectSignature } from '#assemble/parse/instructions';
 import type { InstructionStatement } from '#assemble/parse/instructions';
@@ -41,6 +41,76 @@ type InstructionEntry = NonNullable<ReturnType<typeof INSTRUCTION_MAP.get>>;
 
 // Match offset(base) where offset may contain parentheses (e.g., %hi(sym)).
 const OFFSET_BASE_OPERAND = /^(.*)\(([^()]+)\)$/;
+
+/** Inclusive range of `li` immediates: every signed or unsigned 64-bit value. */
+const LI_MIN = -(2n ** 63n);
+const LI_MAX = 2n ** 64n - 1n;
+
+/**
+ * Immediate-field family of an instruction, used to validate relocation operators.
+ * `none` marks an argument that writes no immediate (an address base register).
+ */
+type ImmediateFormat = 'u' | 'i' | 's' | 'b' | 'j' | 'compressed' | 'none';
+
+/** Field family of each `addressPart` that writes a whole immediate field. */
+const ADDRESS_PART_FORMAT: ReadonlyMap<string, ImmediateFormat> = new Map([
+  ['offset', 'i'],
+  ['offsetHigh', 's'],
+  ['offsetLow', 's'],
+  ['branchOffsetHigh', 'b'],
+  ['branchOffsetLow', 'b'],
+  ['jumpOffset', 'j'],
+]);
+
+/**
+ * Relocation operators: the immediate formats that accept them, the relocation
+ * types they may imply, and the format label used in error messages.
+ */
+const OPERATOR_RULES: ReadonlyMap<
+  string,
+  Readonly<{ formats: readonly ImmediateFormat[]; relocations: readonly number[]; name: string }>
+> = new Map([
+  ['hi', { formats: ['u'], relocations: [R_RISCV_HI20], name: 'U-type' }],
+  ['pcrel_hi', { formats: ['u'], relocations: [R_RISCV_PCREL_HI20], name: 'U-type' }],
+  ['lo', { formats: ['i', 's'], relocations: [R_RISCV_LO12_I, R_RISCV_LO12_S], name: 'I/S-type' }],
+  [
+    'pcrel_lo',
+    {
+      formats: ['i', 's'],
+      relocations: [R_RISCV_PCREL_LO12_I, R_RISCV_PCREL_LO12_S],
+      name: 'I/S-type',
+    },
+  ],
+]);
+
+/**
+ * Determine the immediate-field family an encoder argument writes.
+ *
+ * Address arguments name their field directly; the compressed `c*` parts are
+ * everything left over. Number arguments write the instruction's numeric
+ * immediate: U-type for `lui`/`auipc`, 12-bit otherwise. Compressed
+ * instructions have no relocation-operator fields at all.
+ *
+ * @param entry - Registry entry of the instruction being placed.
+ * @param encArg - Encoder argument whose field is being classified.
+ * @param mnemonic - Normalized mnemonic.
+ * @returns The immediate format written by that argument.
+ */
+const immediateFormat = (
+  entry: InstructionEntry,
+  encArg: InstructionSignature['encoderSignature'][number],
+  mnemonic: string
+): ImmediateFormat => {
+  if (encArg.type === 'address') {
+    if (encArg.addressPart === 'base') return 'none';
+    return ADDRESS_PART_FORMAT.get(encArg.addressPart) ?? 'compressed';
+  }
+  if (encArg.type === 'number' || encArg.type === 'numberPart') {
+    if (entry.instructionSize === 2) return 'compressed';
+    return mnemonic === 'lui' || mnemonic === 'auipc' ? 'u' : 'i';
+  }
+  return 'none';
+};
 
 /**
  * Resolve an instruction's byte length, including variable-length pseudo-instructions.
@@ -77,7 +147,29 @@ const resolveInstructionSize = (
       `li length at line ${lineNumber} requires a numeric constant, got "${literal}"`
     );
   }
+  if (value < LI_MIN || value > LI_MAX) {
+    throw new Error(`li immediate ${literal} at line ${lineNumber} is outside the 64-bit range`);
+  }
   return instruction.instructionSize(0, value);
+};
+
+/**
+ * Split an `offset(base)` operand, but only when the parenthesized part is a
+ * register.
+ *
+ * A bare relocation operator such as `%lo(sym)` also ends in `)`, yet its
+ * parenthesized part names a symbol, not a base register; splitting it would
+ * turn the operator itself into a symbol named `%lo`.
+ *
+ * @param text - Operand text such as `8(x2)`, `%lo(sym)`, or `%lo(sym)(x2)`.
+ * @returns The offset and base texts, or null when there is no register base.
+ */
+const offsetBaseOperand = (text: string): Readonly<{ offset: string; base: string }> | null => {
+  const match = OFFSET_BASE_OPERAND.exec(text);
+  if (match === null) return null;
+  const base = match[2]!.trim();
+  if (!isRegisterText(base)) return null;
+  return { offset: match[1]!.trim(), base };
 };
 
 /**
@@ -92,8 +184,8 @@ const resolveInstructionSize = (
  */
 const isSymbolRef = (text: string): boolean => {
   // In `offset(base)` only the offset can name a symbol; the base is a register.
-  const offsetBase = OFFSET_BASE_OPERAND.exec(text);
-  const symbolText = (offsetBase ? offsetBase[1]! : text).trim();
+  const offsetBase = offsetBaseOperand(text);
+  const symbolText = (offsetBase ? offsetBase.offset : text).trim();
   if (symbolText.length === 0) return false;
   if (isRegisterText(symbolText)) return false;
   const op = parseOperator(symbolText);
@@ -116,50 +208,42 @@ const symbolReferenceText = (
   >
 ): string | null => {
   if (encArg.type === 'address') {
-    const match = OFFSET_BASE_OPERAND.exec(opText);
-    if (match) {
-      const offsetText = match[1]!.trim();
-      if (offsetText.length === 0) return null; // offset zero, not a symbol reference
-      return offsetText;
+    const offsetBase = offsetBaseOperand(opText);
+    if (offsetBase) {
+      // An empty offset (`(sp)`) names no symbol.
+      return offsetBase.offset.length === 0 ? null : offsetBase.offset;
     }
   }
   return opText;
 };
 
 /**
- * Assert that an operator matches the expected relocation type and instruction format.
+ * Assert that a relocation operator is written on an instruction whose immediate
+ * field accepts it, and, when a relocation is emitted, that the operator agrees
+ * with the relocation type.
+ *
+ * @param op - Parsed operator.
+ * @param format - Immediate format of the argument the operator applies to.
+ * @param relocType - Relocation type the argument will emit, or null when the
+ * operand is a constant expression and emits none.
+ * @param written - Instruction as written, for error messages.
+ * @param lineNumber - One-based source line, for error messages.
+ * @throws Error if the operator does not fit the field or the relocation type.
  */
 const assertValidOperator = (
-  op: { operator: string } | null,
-  relocType: number,
-  mnemonic: string,
+  op: { operator: string },
+  format: ImmediateFormat,
+  relocType: number | null,
   written: string,
   lineNumber: number
 ): void => {
-  if (!op) return;
-  if (op.operator === 'hi' || op.operator === 'pcrel_hi') {
-    const expected = op.operator === 'hi' ? R_RISCV_HI20 : R_RISCV_PCREL_HI20;
-    if (relocType !== expected) {
-      throw new Error(
-        `%${op.operator} operator used in non-U-type instruction "${written}" at line ${lineNumber}`
-      );
-    }
-    return;
-  }
-  if (op.operator === 'lo' || op.operator === 'pcrel_lo') {
-    if (mnemonic === 'lui' || mnemonic === 'auipc') {
-      throw new Error(
-        `%${op.operator} operator used in U-type instruction "${written}" at line ${lineNumber}`
-      );
-    }
-    const expectedLo = op.operator === 'lo' ? R_RISCV_LO12_I : R_RISCV_PCREL_LO12_I;
-    const expectedS = op.operator === 'lo' ? R_RISCV_LO12_S : R_RISCV_PCREL_LO12_S;
-    if (relocType !== expectedLo && relocType !== expectedS) {
-      throw new Error(
-        `%${op.operator} operator used in non-I/S-type instruction "${written}" at line ${lineNumber}`
-      );
-    }
-    return;
+  const rule = OPERATOR_RULES.get(op.operator)!;
+  const typeMatches = relocType === null || rule.relocations.includes(relocType);
+  if (!rule.formats.includes(format) || !typeMatches) {
+    throw new Error(
+      `%${op.operator} operator used in non-${rule.name} instruction "${written}" ` +
+        `at line ${lineNumber}`
+    );
   }
 };
 
@@ -171,10 +255,9 @@ const assertValidOperator = (
  * @returns The modified operand with any symbol offset replaced by `0`.
  */
 const zeroAddressOperand = (operand: string): string => {
-  const lastOpen = operand.lastIndexOf('(');
-  if (lastOpen !== -1 && operand.endsWith(')')) {
-    const base = operand.slice(lastOpen + 1, -1).trim();
-    const offset = operand.slice(0, lastOpen).trim();
+  const offsetBase = offsetBaseOperand(operand);
+  if (offsetBase) {
+    const { offset, base } = offsetBase;
     if (offset.length === 0 || isRegisterText(offset) || parseIntegerLiteral(offset) !== null) {
       return operand;
     }
@@ -184,13 +267,90 @@ const zeroAddressOperand = (operand: string): string => {
 };
 
 /**
- * Resolve the relocation for one encoder argument.
+ * Relocation implied by a written `%hi`/`%lo`/`%pcrel_*` operator.
  *
- * The type comes from the encoder argument when it declares one, otherwise from
- * the written `%hi`/`%lo`/`%pcrel_*` operator, otherwise from the argument's
- * address part, falling back to a mnemonic-based default.
+ * The field family decides the `_I`/`_S` form, so `%lo` in a load's offset is
+ * `R_RISCV_LO12_I` while the same operator in a store's offset is
+ * `R_RISCV_LO12_S`. The `%hi` forms are U-type only and never reach here with
+ * any other format.
+ *
+ * @param operator - Operator name without the leading `%`.
+ * @param format - Immediate format of the argument the operator applies to.
+ * @returns The relocation type the operator implies.
+ */
+const operatorRelocation = (operator: string, format: ImmediateFormat): number => {
+  switch (operator) {
+    case 'hi':
+      return R_RISCV_HI20;
+    case 'pcrel_hi':
+      return R_RISCV_PCREL_HI20;
+    case 'lo':
+      return format === 's' ? R_RISCV_LO12_S : R_RISCV_LO12_I;
+    default:
+      return format === 's' ? R_RISCV_PCREL_LO12_S : R_RISCV_PCREL_LO12_I;
+  }
+};
+
+/**
+ * Determine the relocation type for one symbol-bearing encoder argument.
+ *
+ * An explicit `relocationType` wins; otherwise the written operator decides,
+ * and failing that the argument's address part, falling back to a
+ * mnemonic-based default.
  *
  * @param encArg - Encoder argument being resolved.
+ * @param op - Parsed operator, or null when the operand has none.
+ * @param format - Immediate format of the argument.
+ * @param mnemonic - Lowercased mnemonic.
+ * @returns The relocation type the argument emits.
+ */
+const encoderArgRelocationType = (
+  encArg: Extract<
+    InstructionSignature['encoderSignature'][number],
+    { readonly type: 'address' | 'number' }
+  >,
+  op: { readonly operator: string } | null,
+  format: ImmediateFormat,
+  mnemonic: string
+): number => {
+  if (encArg.relocationType !== undefined) return encArg.relocationType;
+  if (op !== null) return operatorRelocation(op.operator, format);
+  if (encArg.type === 'address') {
+    return ADDRESS_PART_RELOCATION.get(encArg.addressPart) ?? R_RISCV_LO12_I;
+  }
+  return mnemonic === 'lui' || mnemonic === 'auipc' ? R_RISCV_HI20 : R_RISCV_LO12_I;
+};
+
+/**
+ * Validate an operator written over a constant, which emits no relocation.
+ *
+ * @param op - Parsed operator.
+ * @param format - Immediate format of the argument.
+ * @param written - Instruction as written, for error messages.
+ * @param lineNumber - One-based source line, for error messages.
+ * @throws Error if the operator does not fit the field, or is PC-relative.
+ */
+const assertConstantOperator = (
+  op: { readonly operator: string; readonly inner: string },
+  format: ImmediateFormat,
+  written: string,
+  lineNumber: number
+): void => {
+  assertValidOperator(op, format, null, written, lineNumber);
+  // A PC-relative operator has no constant value: folding it would ignore the
+  // instruction's link-time address and silently assemble the wrong bits.
+  if (op.operator === 'pcrel_hi' || op.operator === 'pcrel_lo') {
+    throw new Error(
+      `%${op.operator} operator requires a symbol, got "${op.inner}" at line ${lineNumber}`
+    );
+  }
+};
+
+/**
+ * Resolve the relocation for one encoder argument.
+ *
+ * @param encArg - Encoder argument being resolved.
+ * @param format - Immediate format of the argument.
  * @param opText - Operand text.
  * @param written - Instruction as written, for error messages.
  * @param mnemonic - Lowercased mnemonic.
@@ -204,6 +364,7 @@ const resolveEncoderArgRelocation = (
     InstructionSignature['encoderSignature'][number],
     { readonly type: 'address' | 'number' }
   >,
+  format: ImmediateFormat,
   opText: string,
   written: string,
   mnemonic: string,
@@ -212,24 +373,17 @@ const resolveEncoderArgRelocation = (
   const referenceText = symbolReferenceText(opText, encArg);
   if (referenceText === null) return null;
   const op = parseOperator(referenceText);
-  const innerSymbol = op ? op.inner : referenceText;
 
-  // An explicit relocationType wins; otherwise the operator written in the
-  // operand decides, and failing that the encoder argument's address part.
-  let relocType = encArg.relocationType;
-  if (relocType === undefined && op) {
-    const byOperator = OPERATOR_RELOCATION.get(op.operator)!;
-    relocType = encArg.type === 'address' ? byOperator.address : byOperator.number;
-  }
-  if (relocType === undefined && encArg.type === 'address') {
-    relocType = ADDRESS_PART_RELOCATION.get(encArg.addressPart) ?? R_RISCV_LO12_I;
-  }
-  if (relocType === undefined) {
-    relocType = mnemonic === 'lui' || mnemonic === 'auipc' ? R_RISCV_HI20 : R_RISCV_LO12_I;
+  if (!isSymbolRef(referenceText)) {
+    // A constant operand may still carry an operator (`%lo(4)`), which must fit
+    // the field even though it emits no relocation.
+    if (op !== null) assertConstantOperator(op, format, written, lineNumber);
+    return null;
   }
 
-  assertValidOperator(op, relocType, mnemonic, written, lineNumber);
-  return { relocType, innerSymbol };
+  const relocType = encoderArgRelocationType(encArg, op, format, mnemonic);
+  if (op !== null) assertValidOperator(op, format, relocType, written, lineNumber);
+  return { relocType, innerSymbol: op ? op.inner : referenceText };
 };
 
 /**
@@ -245,6 +399,7 @@ const resolveEncoderArgRelocation = (
  * @returns The relocation specifications and zero-substituted operands.
  */
 const collectRelocationsForLine = (
+  entry: InstructionEntry,
   signature: InstructionSignature,
   operandList: readonly string[],
   written: string,
@@ -264,15 +419,24 @@ const collectRelocationsForLine = (
   for (const encArg of signature.encoderSignature) {
     if (encArg.type === 'constant' || encArg.type === 'generatedLabel' || encArg.type === 'csr')
       continue;
+    // The base register of offset(base) never names a symbol, even when the
+    // offset operand carries an operator: only the offset is relocated.
+    if (encArg.type === 'address' && encArg.addressPart === 'base') continue;
     const opIndex = encArg.sourceOperand;
     const opText = operandList[opIndex]!;
-    if (!isSymbolRef(opText)) continue;
 
     const arg = encArg as Extract<
       InstructionSignature['encoderSignature'][number],
       { readonly type: 'address' | 'number' }
     >;
-    const relocation = resolveEncoderArgRelocation(arg, opText, written, mnemonic, lineNumber);
+    const relocation = resolveEncoderArgRelocation(
+      arg,
+      immediateFormat(entry, encArg, mnemonic),
+      opText,
+      written,
+      mnemonic,
+      lineNumber
+    );
     if (relocation === null) continue;
     const key = `${opIndex}:${relocation.relocType}`;
     if (processedRelocKeys.has(key)) continue;
@@ -336,6 +500,7 @@ export const placeInstruction = (
   }
   const size = resolveInstructionSize(entry, mnemonic, mnemonic, texts, line);
   const { relocations: collectedRelocations, modifiedOperands } = collectRelocationsForLine(
+    entry,
     signature,
     texts,
     mnemonic,

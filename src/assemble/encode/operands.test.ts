@@ -610,3 +610,38 @@ test('compressed conditional branches reject misaligned and out-of-range offsets
     /c\.beqz takes a bare target, not offset\(base\)/
   );
 });
+
+// ── wide 64-bit immediates ──
+
+test('li resolves 64-bit immediates as exact 32-bit halves', () => {
+  // A `number` round trip would round 0x7fffffffffffffff up to 2^63.
+  assert.deepEqual(
+    resolveRegistered('li', ['x1', '0x7fffffffffffffff']),
+    [1, 0x7fffffff, 0xffffffff]
+  );
+  assert.deepEqual(
+    resolveRegistered('li', ['x1', '0xffffffffffffffff']),
+    [1, 0xffffffff, 0xffffffff]
+  );
+  assert.deepEqual(resolveRegistered('li', ['x1', '-1']), [1, 0xffffffff, 0xffffffff]);
+  assert.deepEqual(resolveRegistered('li', ['x1', '0x20000000000001']), [1, 0x200000, 1]);
+});
+
+test('wideNumber rejects fields wider than 32 bits', () => {
+  // A wider slice would not survive the trip back into a JavaScript number.
+  const wideSig: InstructionSignature = {
+    sourceSignature: ['number'],
+    encoderSignature: [{ type: 'wideNumber', sourceOperand: 0, bits: [0, 63] }],
+  };
+  assert.throws(
+    () => resolveOperands(['1'], wideSig, noContext),
+    /internal metadata error: test declares a 64-bit wideNumber field/
+  );
+});
+
+test('resolveNumber folds a constant relocation operator', () => {
+  // %hi(x) = (x + 0x800) >> 12, %lo(x) = x & 0xfff.
+  assert.equal(resolveOperands(['%hi(0x1234)'], numSig, noContext)[0], 1);
+  assert.equal(resolveOperands(['%lo(0x1234)'], numSig, noContext)[0], 0x234);
+  assert.equal(resolveOperands(['%lo(-1)'], numSig, noContext)[0], 0xfff);
+});
