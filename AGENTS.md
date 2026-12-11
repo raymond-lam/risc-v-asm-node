@@ -90,8 +90,8 @@ It is **not** a full GNU assembler. Absent by design:
 Tests are **colocated** at `src/**/*.test.ts`. Shared helpers live in `testing/`.
 
 CI is split between two workflows. `.github/workflows/ci.yml` runs on pull
-requests to `main`: format, lint, and type-check jobs use Ubuntu with Node 24,
-while build and test jobs cover Ubuntu, macOS, and Windows on Node 24 and 26.
+requests to `main`: format, lint, and type-check jobs use Ubuntu with Node 26,
+while build and test jobs cover Ubuntu, macOS, and Windows on Node 26.
 `.github/workflows/coverage.yml` runs the coverage job on Ubuntu with Node 26
 for pull requests and pushes to `main`, uploads `coverage/lcov.info` to
 Coveralls, and attaches the HTML report as an artifact. The push trigger

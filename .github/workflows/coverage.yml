@@ -10,8 +10,10 @@ on:
     branches:
       - main
 
+# Keyed by branch name so coverage runs on different branches never share a
+# group and cannot cancel each other.
 concurrency:
-  group: coverage-${{ github.event.pull_request.number || github.ref }}
+  group: coverage-${{ github.head_ref || github.ref_name }}
   cancel-in-progress: true
 
 permissions:
@@ -24,8 +26,8 @@ jobs:
     steps:
       - uses: actions/checkout@v7
       # Coverage is a trend line, not a compatibility test: the matrix in ci.yml
-      # already covers 24 and 26 on all three OSes. Report on the Active LTS so
-      # the number tracks the runtime that receives V8 fixes.
+      # already covers Node 26 on all three OSes. Report on the Active LTS so the
+      # number tracks the runtime that receives V8 fixes.
       - uses: actions/setup-node@v7
         with:
           node-version: 26
