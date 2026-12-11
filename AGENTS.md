@@ -1105,6 +1105,43 @@ The `@risc-v-asm/source` condition resolves `#` imports to TypeScript source
 during development and testing. Published consumers use only the package-root
 `exports` map.
 
+### Releasing
+
+`.github/workflows/release.yml` publishes on a published GitHub release, and the
+tag must match `package.json`'s version. The publish job uses **npm trusted
+publishing**: it holds `id-token: write`, passes no `NODE_AUTH_TOKEN`, and lets
+the npm CLI exchange the GitHub OIDC token for a short-lived publish token.
+Provenance is generated automatically.
+
+- Keep the `npm publish` step in `release.yml`. Validation matches the calling
+  workflow's filename, so moving it into a reusable workflow breaks the trusted
+  publisher configuration.
+- Trusted publishing requires npm CLI 11.5.1 or newer and a GitHub-hosted
+  runner; it cannot be configured until the package exists on npm.
+
+**One-time setup**, needed only because the package does not exist on npm yet.
+None of this is repeated per release.
+
+1. Publish the first version by hand, not through the release workflow: set the
+   version, commit, tag it `v<version>`, push the tag, then `npm login` and run
+   `npm publish --otp=<code>` from a clean checkout. Do not create a GitHub
+   release for this version — its workflow would try to publish a version that
+   already exists. Never use `npm publish --bypass-2fa`, which defeats the
+   account's second factor.
+2. On npmjs.com → package → Settings → Trusted Publisher, add GitHub Actions
+   with owner `raymond-lam`, repository `risc-v-asm-node`, and workflow filename
+   `release.yml`. The configuration expires if it does not complete a publish
+   within two days.
+3. On npmjs.com → package → Settings → Publishing access, choose "Require
+   two-factor authentication and disallow tokens". The setting is stored with
+   the package and applies to every future publish; it makes OIDC the only way
+   in. This repository stores no npm token and the workflow references none, so
+   there is nothing to delete — the setting keeps it that way.
+
+**Every release after that:** bump `package.json`, commit, and create a GitHub
+release tagged `v<version>`. The workflow checks that the tag matches, runs CI,
+and publishes with OIDC. Nothing on npmjs.com needs to change again.
+
 ---
 
 ## 12. Git and workflow safety

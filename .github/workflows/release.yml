@@ -52,8 +52,12 @@ jobs:
         run: node dist/bin.js --help
       - name: Inspect package contents
         run: npm pack --dry-run --ignore-scripts
+      # Trusted publishing: the npm CLI exchanges the GitHub OIDC token for a
+      # short-lived publish token, so no long-lived secret is used. The npmjs.com
+      # trusted publisher must name this workflow file (release.yml) exactly, and
+      # the publish step must stay here rather than in a reusable workflow, since
+      # validation checks the calling workflow's filename.
       - name: Publish package
         run: npm publish --ignore-scripts --provenance --tag "$NPM_TAG"
         env:
-          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
           NPM_TAG: ${{ github.event.release.prerelease && 'next' || 'latest' }}
