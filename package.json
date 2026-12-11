@@ -1,6 +1,6 @@
 {
   "name": "risc-v-asm",
-  "version": "0.0.0",
+  "version": "0.1.0",
   "description": "RISC-V RV64 assembler and static linker for Node.js and TypeScript, with GNU as/ld-style CLIs and ELF64 output.",
   "homepage": "https://github.com/raymond-lam/risc-v-asm-node#readme",
   "bugs": {
